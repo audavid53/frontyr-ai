@@ -63,7 +63,7 @@ The library bodies' licence was not in the archive they came from: confirm it al
 ## Run it locally
 
 ```bash
-cd frontyr
+cd frontyr-ai
 npm install
 cp .env.example .env.local   # optional: without keys you get offline mode + guest sign-in
 npm run dev                   # http://localhost:3000
@@ -80,11 +80,11 @@ Two fully directed samples are in *My projects* (`lib/sample-registry.ts`), so y
 - **Night Courier** (`lib/sample-courier.ts`): four block-out oners (a skater through a night market, a driver in traffic, a dropship bay, a garage), recreated key by key from `docs/reference-oner-blockout.md`.
 - **Lab Short** (`lib/samples.ts`): a cut-up dialogue short built from `docs/reference-lab-short.md`.
 
-The `blockout-oner-previz` Claude skill (`../.claude/skills/blockout-oner-previz/`) directs a oner in this style: breaking down a reference, the key grammar, bodies and cars, and a frame-by-frame comparison against the reference (`scripts/frames.cjs`, `scripts/compare.py`).
+The `blockout-oner-previz` Claude skill (kept in the `worker-image` repository) directs a oner in this style: breaking down a reference, the key grammar, bodies and cars, and a frame-by-frame comparison against the reference (`scripts/frames.cjs`, `scripts/compare.py`).
 
 ## Deploy (Vercel)
 
-1. Import the repo into Vercel and set **Root Directory = `frontyr`** (the framework is detected automatically).
+1. Import the repo into Vercel and leave **Root Directory** empty (the framework is detected automatically).
 2. Add the variables from `.env.example`. At minimum: `APP_URL`, `AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OPENAI_API_KEY`.
 3. **Supabase** (project *Frontyr ai*): apply `supabase/migrations/*.sql` once (Supabase SQL editor, `supabase db push`, or the Supabase connector). It creates the tables, the credit, payment and rate-limit functions and the private `frontyr-media` bucket. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY`.
 4. Optional providers: `MINIMAX_API_KEY` and/or `REPLICATE_API_TOKEN` for video and Nano Banana images, `PAYSTACK_SECRET_KEY` for top-ups (Paystack webhook: `https://<your-domain>/api/billing/webhook`).
