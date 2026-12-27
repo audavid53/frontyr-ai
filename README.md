@@ -38,14 +38,19 @@ Without `OPENAI_API_KEY` every step still works with plain drafts. `OPENAI_SCENE
 
 ### New version: the animation editor (`project.engine === "beats"`)
 
-**New animation** on the studio home opens a canvas-style editor: add elements from the side, place beats on an endless timeline, adjust each decision, then export. It sits beside the existing app; older projects open as before. The sample **Down the palm** recreates a character sliding down a tree in two main beats, checked against ball positions measured from the reference.
+**New animation** on the studio home opens a canvas-style editor: add elements from the side, place beats on an endless timeline, adjust each decision, then export. It sits beside the existing app; older projects open as before. The sample **Down the palm** recreates a character sliding down a tree in two main beats, checked against ball positions measured from the reference. **The long way home** does the same for a seated character making a point: its head and hand stay within 2% of the body's height of the measured arcs, on average.
 
 | Part | What it does | Where in code |
 |---|---|---|
 | Beats | Anticipation, action, settle, path, timing, spacing, weight and force, driver, secondary motion, intent. Beats overlap per element. Each layer can be suggested again or locked. | `lib/beats/types.ts`, `direct.ts`, `components/beats/inspector.tsx` |
 | Ball body | Seven balls (hips, chest, head, hands, feet) with squash, stretch, overlap and planted feet. A pure function of time, so playing, exporting and tests agree. | `lib/beats/engine.ts`, `poses.ts`, `moves.ts`, `components/beats/ball-body.tsx` |
+| Free arcs | A beat need not be a ready-made move. `beat.free` holds each ball's own keys at its own times, in body heights from where the character stood; smooth arcs run through them. The AI writes these, **Turn into free arcs** converts any move, and pulling a ball adds a key. | `lib/beats/engine.ts`, `arcs.ts` |
+| Speech | A line gives timed syllables, one strong word per phrase, mouth shapes, head squash and stretch, and gestures. Timing is estimated from the text, not from audio. | `lib/beats/speech.ts` |
+| Faces | Sprites cut from one sheet and curved onto the head ball, chosen per beat or by its intent. To replace the sheet, change `public/beats/faces/base.png` and the boxes in `faces.ts`. | `lib/beats/faces.ts`, `components/beats/face-sprite.tsx` |
+| Motion check | Measures straight swings, balls that peak together, sliding feet, reaching too far, going through things, dead holds and framing. Shown beside each beat, and sent to the AI for one correction. | `lib/beats/critique.ts` |
+| Turning around a beat | With a beat selected, drag the stage to turn around it. Deselect to return to the shot camera. | `components/beats/stage-3d.tsx` |
 | Layout | A plan from above for each shot, with composition rules that place the camera and cast, and a check of the result. | `lib/beats/compose.ts`, `components/beats/plan-view.tsx` |
-| Words to beats | `/api/ai/beats` with an OpenAI key; a built-in reader without one or when the call fails. | `lib/beats/ai.ts`, `skill.ts`, `components/beats/generate.ts` |
+| Words to beats | `/api/ai/beats` with an OpenAI key: the model gets where everything is from the actor's side, a picture of the shot and the beats around it, then draws free arcs; a built-in reader without one or when the call fails. | `lib/beats/ai.ts`, `skill.ts`, `scene-words.ts`, `components/beats/generate.ts` |
 | Script and World | The same sections, plus **Lay it out on the timeline**. | `components/beats/panels.tsx` |
 | Export | A block-out video and one prompt per shot. | `components/beats/studio.tsx`, `lib/beats/words.ts` |
 

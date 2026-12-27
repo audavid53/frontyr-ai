@@ -1,19 +1,22 @@
 "use client";
 // The right-hand side: every decision about what is selected. A beat is shown in layers, and each layer can be
 // locked or suggested again on its own, so changing the timing never costs you the pose.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowsClockwise, CircleNotch, Copy, LockSimple, LockSimpleOpen, MagicWand, Scissors, Trash, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { arrange, compose, COMPOSITION_INFO, review, SIZE_INFO } from "@/lib/beats/compose";
 import { suggest } from "@/lib/beats/direct";
-import { phases, spacingAt } from "@/lib/beats/engine";
+import { critique } from "@/lib/beats/critique";
+import { freeFrom, phases, setFree, spacingAt } from "@/lib/beats/engine";
+import { EYES, MOUTHS, type EyesId, type MouthId } from "@/lib/beats/faces";
 import { MOVES, moveOf } from "@/lib/beats/moves";
 import { END_POSES } from "@/lib/beats/poses";
 import { BALL_COLOR, BALL_LABEL, BALLS, COMPOSITIONS, INTENTS, PATH_LABEL, PATHS, SIZES, SPACING_LABEL, SPACINGS, type AnimElement, type Ball, type Beat, type Composition, type Layer, type Shot, type Spacing } from "@/lib/beats/types";
 import { cn, uid } from "@/lib/utils";
 import { saveVersion } from "@/lib/store";
 import { Num, Pick, Section, Slide, Words } from "./fields";
+import { Sprite } from "./face-sprite";
 import { rewriteBeat } from "./generate";
 import { useEditorApi, usePlayer, useView } from "./state";
 
@@ -44,10 +47,10 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
 /* ───────────── beat ───────────── */
 
 function BeatFields({ beat: b }: { beat: Beat }) {
-  const { doc, project, edit, live, commit, compiled } = useEditorApi();
+  const { doc, project, edit, live, commit, compiled, aspect, show } = useEditorApi();
   const ball = useView((s) => s.ball);
   const look = useView((s) => s.look);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const [takes, setTakes] = useState<Partial<Record<Layer, number>>>({});
   const el = doc.elements.find((e) => e.id === b.el);
   const m = moveOf(b.move);
@@ -91,9 +94,9 @@ function BeatFields({ beat: b }: { beat: Beat }) {
   );
   const generate = async () => {
     const text = b.text.trim() || b.label;
-    setBusy(true);
+    setBusy("Generating");
     try {
-      const r = await rewriteBeat(doc, b, text);
+      const r = await rewriteBeat(doc, b, text, { aspect, env: project.environments.find((e) => e.id === doc.envId), show, step: setBusy });
       if (!r.beat) return toast("No action found in those words. Try a verb such as jumps, sits or runs.", "error");
       await saveVersion(project.id, "Before regenerating a beat");
       edit((d) => {
@@ -103,11 +106,17 @@ function BeatFields({ beat: b }: { beat: Beat }) {
       if (r.problem) toast(`${r.problem}. The built-in reader wrote this beat.`);
       replay();
     } finally {
-      setBusy(false);
+      setBusy("");
     }
+  };
+  const notes = useMemo(() => critique(compiled, b, aspect), [compiled, b, aspect]);
+  const makeFree = () => {
+    const f = freeFrom(compiled, b);
+    if (f) change((x) => setFree(x, f));
   };
   const split = () => {
     const t = usePlayer.getState().t;
+    if (b.free) return toast("Drawn motion cannot be split yet. Shorten it, or generate two beats.");
     if (t <= b.start + 0.1 || t >= b.start + b.dur - 0.1) return toast("Put the playhead inside the beat to split it.");
     const id = uid("b");
     edit((d) => {
@@ -130,8 +139,8 @@ function BeatFields({ beat: b }: { beat: Beat }) {
     <>
       <Section title="What happens">
         <Words label="What happens" rows={3} value={b.text} placeholder="Jumps over the crate and lands in a crouch, 3 seconds" onDone={(v) => change((x) => void (x.text = v))} />
-        <Button variant="primary" size="sm" className="mt-2 h-9 w-full" disabled={busy} onClick={generate}>
-          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? "Generating…" : "Generate this beat"}
+        <Button variant="primary" size="sm" className="mt-2 h-9 w-full" disabled={!!busy} onClick={generate}>
+          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Generate this beat"}
         </Button>
         {b.locks?.length ? <p className="mt-1.5 text-[11px] text-muted-foreground">Keeps: {b.locks.join(", ")}.</p> : null}
         <div className="mt-2 flex gap-1">
@@ -148,21 +157,21 @@ function BeatFields({ beat: b }: { beat: Beat }) {
       </Section>
 
       <Section title="Pose" actions={tools("pose", !prop)}>
-        <Pick label="Move" value={b.keys?.length ? "custom" : b.move} options={[...(b.keys?.length ? [{ value: "custom", label: "Written for this beat" }] : []), ...MOVES.filter((x) => (x.region === "prop") === prop).map((x) => ({ value: x.id, label: x.label }))]} onChange={(v) => v !== "custom" && change((x) => Object.assign(x, { move: v, keys: undefined, edits: undefined, action: `${moveOf(v).words.action}.`, settle: { ...x.settle, pose: undefined } }))} />
+        <Pick label="Move" value={b.free || b.keys?.length ? "custom" : b.move} options={[...(b.free || b.keys?.length ? [{ value: "custom", label: "Drawn for this beat" }] : []), ...MOVES.filter((x) => (x.region === "prop") === prop).map((x) => ({ value: x.id, label: x.label }))]} onChange={(v) => v !== "custom" && change((x) => Object.assign(x, { move: v, keys: undefined, edits: undefined, free: undefined, ...(b.free ? { spacing: moveOf(v).spacing, path: { shape: moveOf(v).path, to: [...moveOf(v).to], height: moveOf(v).height, bend: 0 }, secondary: { ...x.secondary, amount: 0.6 }, arc: 0.6 } : {}), action: `${moveOf(v).words.action}.`, settle: { ...x.settle, pose: undefined } }))} />
         {prop ? (
           <CatchBy beat={b} onChange={(c) => change((x) => void (x.catchBy = c))} />
         ) : (
           <>
-            <Pick label="Ends" value={b.settle.pose ?? ""} options={[{ value: "", label: "As the move ends" }, ...END_POSES.map((x) => ({ value: x.id as string, label: x.label }))]} onChange={(v) => change((x) => void (x.settle.pose = v || undefined))} />
+            {b.free ? null : <Pick label="Ends" value={b.settle.pose ?? ""} options={[{ value: "", label: "As the move ends" }, ...END_POSES.map((x) => ({ value: x.id as string, label: x.label }))]} onChange={(v) => change((x) => void (x.settle.pose = v || undefined))} />}
             <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Key poses">
-              {(compiled.keys.get(b.id) ?? []).map((k, i) => (
+              {(b.free ? [] : (compiled.keys.get(b.id) ?? [])).map((k, i) => (
                 <button key={k.name} onClick={() => (usePlayer.getState().play(false), usePlayer.getState().seek(b.start + k.t))} className={cn("h-7 min-w-7 rounded-lg px-1.5 font-mono text-[11px] font-semibold", b.edits?.[k.name] ? "bg-[#ffe66b] text-[#4d3f00]" : "bg-muted hover:bg-brand-100")} title={`Key pose ${i + 1}, ${k.phase === "antic" ? "wind-up" : k.phase}`}>
                   {i + 1}
                 </button>
               ))}
             </div>
             <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
-              {m.gait ? "Steps are placed along the path." : m.region !== "body" ? "This move takes over the arms or head; the body beat under it carries on." : look === "body" ? "Switch the stage to Balls to drag any ball of a key pose." : "Drag a ball on the stage. The nearest key pose takes the change."}
+              {b.free ? (look === "body" ? "Every ball has its own arc. Switch the stage to Balls to pull one anywhere, at any moment." : "Pull any ball at any moment. A new key is made where there is none.") : look === "body" ? "Switch the stage to Balls to pull any ball." : m.gait || m.region !== "body" ? "Pull any ball: this beat then becomes free arcs." : "Pull a ball on the stage. The nearest key pose takes the change."}
               {b.edits ? (
                 <button className="ml-1 font-bold text-brand-700" onClick={() => change((x) => void (x.edits = undefined))}>
                   Undo hand edits
@@ -172,6 +181,48 @@ function BeatFields({ beat: b }: { beat: Beat }) {
           </>
         )}
       </Section>
+
+      {!prop ? (
+        <>
+          <Section title="Arcs" actions={tools("arcs", !m.gait || !!b.free)}>
+            {b.free ? (
+              <p className="text-xs leading-snug text-muted-foreground">Drawn free, {Object.values(b.free.balls).reduce((n, l) => n + l.length, 0)} keys. The big dots on the stage are the keys, the small ones are frames.</p>
+            ) : (
+              <>
+                {m.gait ? null : <Slide label="Curve" value={b.arc ?? 0} min={0} max={1} format={(v) => (v < 0.05 ? "Straight" : `${Math.round(v * 100)}%`)} onLive={slide((x, v) => void (x.arc = v))} onDone={commit} />}
+                <Button size="sm" className="mt-1 w-full" onClick={makeFree}>
+                  Turn into free arcs
+                </Button>
+              </>
+            )}
+            {notes.length ? (
+              <ul className="mt-2.5 space-y-1.5" aria-label="Motion check">
+                {notes.slice(0, 6).map((n, i) => (
+                  <li key={i}>
+                    <button onClick={() => (usePlayer.getState().play(false), usePlayer.getState().seek(n.t))} className="flex w-full gap-2 rounded-lg text-left text-xs leading-snug hover:bg-black/5">
+                      <span className="mt-1 size-2 shrink-0 rounded-full bg-amber-500" />
+                      {n.text}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2.5 flex gap-2 text-xs leading-snug">
+                <span className="mt-1 size-2 shrink-0 rounded-full bg-brand-600" />
+                The motion check found nothing wrong.
+              </p>
+            )}
+          </Section>
+          <Section title="Speech">
+            <Words label="What is said" rows={2} value={b.speech?.line ?? ""} placeholder="A line of dialogue. CAPITALS make the strong word." onDone={(v) => change((x) => void (x.speech = v.trim() ? { line: v, energy: x.speech?.energy ?? 0.5 } : x.move === "talk" ? { line: "", energy: 0.5 } : undefined))} />
+            {b.speech?.line ? <Slide label="Energy" value={b.speech.energy} min={0} max={1} format={(v) => (v < 0.3 ? "Quiet" : v > 0.75 ? "Loud" : "Talking")} onLive={slide((x, v) => void (x.speech!.energy = v))} onDone={commit} /> : null}
+          </Section>
+          <Section title="Face">
+            <Faces label="Eyes" list={EYES} value={b.face?.eyes} onChange={(v) => change((x) => void (x.face = { ...x.face, eyes: v as EyesId | undefined }))} />
+            <Faces label="Mouth" list={MOUTHS} value={b.face?.mouth} onChange={(v) => change((x) => void (x.face = { ...x.face, mouth: v as MouthId | undefined }))} />
+          </Section>
+        </>
+      ) : null}
 
       <Section title="Timing" actions={tools("timing")}>
         <div className="mb-1 flex h-7 overflow-hidden rounded-lg text-[10px] font-bold text-white" aria-hidden>
@@ -196,6 +247,7 @@ function BeatFields({ beat: b }: { beat: Beat }) {
         </div>
       </Section>
 
+      {b.free ? null : (
       <Section title="Path" actions={tools("path", m.path !== "none")}>
         <Pick label="Shape" value={b.path.shape} options={PATHS.map((x) => ({ value: x, label: PATH_LABEL[x] }))} onChange={(v) => change((x) => void (x.path.shape = v))} />
         {b.catchBy ? null : (
@@ -218,6 +270,7 @@ function BeatFields({ beat: b }: { beat: Beat }) {
           </div>
         ) : null}
       </Section>
+      )}
 
       <Section title="Spacing" actions={tools("spacing")}>
         <div className="grid grid-cols-5 gap-1.5">
@@ -267,6 +320,22 @@ function BeatFields({ beat: b }: { beat: Beat }) {
       ) : null}
       {ball ? <p className="px-4 py-3 text-xs text-muted-foreground">Working on: {BALL_LABEL[ball]}. Its arc is drawn on the stage.</p> : null}
     </>
+  );
+}
+
+/** Pick a sprite. Pressing the chosen one again lets the feeling decide. */
+function Faces({ label, list, value, onChange }: { label: string; list: typeof EYES | typeof MOUTHS; value?: string; onChange: (v: string | undefined) => void }) {
+  return (
+    <fieldset className="mb-2">
+      <legend className="mb-1 text-xs font-medium text-foreground/75">{label}</legend>
+      <div className="grid grid-cols-6 gap-1">
+        {Object.entries(list).map(([id, f]) => (
+          <button key={id} type="button" title={f.label} aria-label={`${label}: ${f.label}`} aria-pressed={value === id} onClick={() => onChange(value === id ? undefined : id)} className={cn("grid h-9 place-items-center rounded-lg border-2", value === id ? "border-brand-500 bg-brand-50" : "border-transparent bg-muted hover:bg-brand-50")}>
+            <Sprite box={f.box} />
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -363,6 +432,7 @@ function ElementFields({ el }: { el: AnimElement }) {
             <Pick label="Build" value={el.build} options={(["slim", "average", "stocky"] as const).map((v) => ({ value: v, label: cap(v) }))} onChange={(v) => change((x) => void (x.build = v))} />
             <Pick label="Hair" value={el.hair} options={(["none", "tuft", "long"] as const).map((v) => ({ value: v, label: cap(v) }))} onChange={(v) => change((x) => void (x.hair = v))} />
             <Pick label="Wears" value={el.cloth} options={(["none", "outfit", "skirt", "cape"] as const).map((v) => ({ value: v, label: v === "outfit" ? "Shirt and shorts" : v === "none" ? "Nothing extra" : cap(v) }))} onChange={(v) => change((x) => void (x.cloth = v))} />
+            <Pick label="Face" value={el.face ?? "sprites"} options={[{ value: "sprites", label: "Expressions" }, { value: "dots", label: "Plain eyes" }]} onChange={(v) => change((x) => void (x.face = v))} />
           </>
         ) : (
           <div className="mt-2 flex gap-2">

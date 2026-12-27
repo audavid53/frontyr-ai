@@ -283,10 +283,10 @@ function ObjectIcon({ el }: { el: Partial<AnimElement> }) {
 /* ───────────── beats ───────────── */
 
 function BeatsPanel() {
-  const { doc, project, edit } = useEditorApi();
+  const { doc, project, edit, aspect, show } = useEditorApi();
   const sel = useView((s) => s.sel);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const chars = doc.elements.filter((e) => e.kind === "character");
   const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
   const target = doc.elements.find((e) => e.id === (sel?.kind === "element" ? sel.id : beat?.el)) ?? chars[0] ?? doc.elements[0];
@@ -307,10 +307,10 @@ function BeatsPanel() {
   const generate = async () => {
     if (!target) return toast("Add a character first, then say what they do.", "error");
     if (text.trim().length < 3) return toast("Say what happens first.", "error");
-    setBusy(true);
+    setBusy("Generating");
     try {
       const start = Math.round(usePlayer.getState().t * 24) / 24;
-      const r = await writeBeats(doc, text, target.id, start);
+      const r = await writeBeats(doc, text, target.id, start, { aspect, env: project.environments.find((e) => e.id === doc.envId), show, step: setBusy });
       if (!r.beats.length) return toast("No action found in those words. Try a verb such as jumps, sits, runs or waves.", "error");
       await saveVersion(project.id, "Before generating beats");
       edit((d) => {
@@ -321,19 +321,19 @@ function BeatsPanel() {
       usePlayer.getState().seek(start);
       usePlayer.getState().play(true);
       setText("");
-      toast(`${r.beats.length} ${r.beats.length === 1 ? "beat" : "beats"} added.${r.problem ? ` ${r.problem}, so the built-in reader wrote them.` : ""}`, "success");
+      toast(`${r.beats.length} ${r.beats.length === 1 ? "beat" : "beats"} added.${r.problem ? ` ${r.problem}, so the built-in reader wrote them.` : r.offline ? " The built-in reader wrote them: add an OpenAI key for drawn motion." : r.found ? ` The check found ${r.found} ${r.found === 1 ? "fault" : "faults"} and ${r.left ? `${r.left} ${r.left === 1 ? "is" : "are"} left. Open a beat to see them.` : "all were corrected."}` : ""}`, "success");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   };
   const prop = target?.kind === "prop";
-  const groups = (["Travel", "Body", "Arms and head", "Objects"] as const).filter((g) => (g === "Objects") === !!prop);
+  const groups = (["Speech", "Travel", "Body", "Arms and head", "Objects"] as const).filter((g) => (g === "Objects") === !!prop);
   return (
     <>
       <Section title="Describe it">
-        <Textarea aria-label="Describe the action" value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={2000} placeholder={`${target?.name ?? "The hero"} jumps left and lands in a crouch, then looks around`} className="rounded-xl px-3 py-2 text-[13px]" onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && generate()} />
-        <Button variant="primary" className="mt-2 w-full" disabled={busy} onClick={generate}>
-          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? "Generating…" : "Generate beats"}
+        <Textarea aria-label="Describe the action" value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={2000} placeholder={`${target?.name ?? "The hero"} jumps left and lands in a crouch, then says “That was EASY!”`} className="rounded-xl px-3 py-2 text-[13px]" onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && generate()} />
+        <Button variant="primary" className="mt-2 w-full" disabled={!!busy} onClick={generate}>
+          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Generate beats"}
         </Button>
         <p className="mt-2 text-[11px] leading-snug text-muted-foreground">Goes in at the playhead. “Then” follows on, “while” overlaps, and a name moves that character.</p>
       </Section>

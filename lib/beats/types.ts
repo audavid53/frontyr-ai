@@ -21,7 +21,7 @@ export const INTENTS = ["neutral", "confident", "playful", "panicked", "tired", 
 export type Intent = (typeof INTENTS)[number];
 
 /** What can be regenerated, or locked, on its own. */
-export const LAYERS = ["pose", "timing", "path", "spacing", "weight", "secondary", "intent"] as const;
+export const LAYERS = ["pose", "arcs", "timing", "path", "spacing", "weight", "secondary", "intent"] as const;
 export type Layer = (typeof LAYERS)[number];
 
 export interface Attach {
@@ -60,11 +60,31 @@ export interface Beat {
   turn?: number;
   /** Hand-made changes to a key pose: key name → ball → metres moved, in world axes. */
   edits?: Record<string, Partial<Record<Ball, Vec3>>>;
-  /** Poses written for this beat alone (from the AI). */
+  /** Motion drawn for this beat alone: every ball with its own keys at its own times. It replaces the move's poses. */
+  free?: FreeMotion;
+  /** 0…1: how far hands, chest and head bow away from the straight line between two key poses. Missing = 0. */
+  arc?: number;
+  /** Words spoken during the beat, on top of whatever the body does. */
+  speech?: { line: string; /** 0 murmured … 1 shouted with the whole body. */ energy: number };
+  /** The face it wears; missing parts follow the intent, and the mouth follows the words. */
+  face?: { eyes?: string; mouth?: string };
+  /** Older AI beats: whole poses in the three phases. */
   keys?: CustomKey[];
   /** Props: who has it when the beat ends. */
   catchBy?: Attach;
   locks?: Layer[];
+}
+
+export interface ArcKey {
+  /** 0…1 through the whole beat. */
+  t: number;
+  /** Body heights from the floor point the character stood on when the beat began: x = its left, y = up, z = the way it faced. */
+  p: Vec3;
+}
+export interface FreeMotion {
+  balls: Partial<Record<Ball, ArcKey[]>>;
+  /** Where the head turns and tips, in degrees against the body. */
+  look?: { t: number; yaw: number; pitch: number }[];
 }
 
 export interface CustomKey {
@@ -92,6 +112,8 @@ export interface AnimElement {
   pos: Vec3;
   facing: number;
   pose?: string;
+  /** Expression sprites, or plain dots for eyes. Missing = sprites. */
+  face?: "sprites" | "dots";
   /** Props: carried from the start. */
   attach?: Attach;
   /** The project character this stands for. */
