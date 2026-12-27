@@ -27,6 +27,8 @@ interface View {
   look: Look;
   /** Through the shot's camera, or walking around freely. */
   camera: "shot" | "free";
+  /** The view has been turned around the selected beat; letting go of the beat goes back to the shot camera. */
+  orbit: boolean;
   arcs: boolean;
   thirds: boolean;
   reference: boolean;
@@ -39,7 +41,7 @@ interface View {
   zoom: number;
   set: (v: Partial<Omit<View, "set">>) => void;
 }
-export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", arcs: true, thirds: false, reference: false, panel: "beats", sel: null, ball: null, zoom: 150, set }));
+export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", orbit: false, arcs: true, thirds: false, reference: false, panel: "beats", sel: null, ball: null, zoom: 150, set: (v) => set("sel" in v && v.sel?.kind !== "beat" ? { orbit: false, ...v } : v) }));
 
 export interface EditorApi {
   project: Project;
@@ -51,6 +53,8 @@ export interface EditorApi {
   /** Change it while dragging: shown at once, stored by `commit`. */
   live: (fn: (d: AnimDoc) => void) => void;
   commit: () => void;
+  /** Put another document on the stage for a moment. Nothing is stored. */
+  show: (doc: AnimDoc | null) => void;
 }
 export const EditorContext = createContext<EditorApi | null>(null);
 export function useEditorApi(): EditorApi {

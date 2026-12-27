@@ -6,10 +6,11 @@ import { TEMPO } from "./engine";
 import { makeBeat, makeElement, makeShot, ELEMENT_COLORS } from "./make";
 import { MOVES, moveOf } from "./moves";
 import { END_POSES, isPose } from "./poses";
-import { LAYERS, type AnimDoc, type AnimElement, type Beat, type Intent, type Layer, type Spacing } from "./types";
+import { LAYERS, type AnimDoc, type AnimElement, type ArcKey, type Ball, type Beat, type FreeMotion, type Intent, type Layer, type Spacing } from "./types";
 
 const SPEED = { walk: 1.4, run: 5, sneak: 0.6 } as const;
 const round = (v: number) => Math.round(v * 100) / 100;
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Seconds that fit the distance, the height, the size of the body and the feeling. */
 export function timing(b: Beat, el: AnimElement | undefined, stretch = 1): Pick<Beat, "dur" | "antic" | "settle"> {
@@ -31,6 +32,27 @@ export function timing(b: Beat, el: AnimElement | undefined, stretch = 1): Pick<
 }
 
 const FITTING: Partial<Record<Intent, Spacing[]>> = { panicked: ["ease-out", "constant"], angry: ["ease-in", "snap-hold"], sneaky: ["ease-in-out", "snap-hold"], tired: ["ease-in-out", "ease-out"], sad: ["ease-in-out", "ease-out"], playful: ["ease-in-out", "snap-hold"] };
+
+/** The same drawn line with its turns pushed further out, or pulled in: every key moves away from the line between its neighbours. */
+export function roundArcs(f: FreeMotion, k: number): FreeMotion {
+  const balls: FreeMotion["balls"] = {};
+  for (const [x, list] of Object.entries(f.balls) as [Ball, ArcKey[]][]) {
+    const still = x.startsWith("foot") || x === "hips";
+    balls[x] = list.map((key, i) => {
+      const [a, c] = [list[i - 1], list[i + 1]];
+      if (still || !a || !c) return key;
+      const u = (key.t - a.t) / Math.max(1e-6, c.t - a.t);
+      return { ...key, p: key.p.map((v, n) => {
+        const mid = a.p[n] + (c.p[n] - a.p[n]) * u;
+        return round3(mid + (v - mid) * k);
+      }) as Vec3 };
+    });
+  }
+  return { ...f, balls };
+}
+
+/** Seconds a line takes to say, with its pauses. */
+export const sayFor = (line: string) => Math.max(0.6, line.split(/\s+/).filter(Boolean).length / 2.6 + (line.match(/[.!?…,;]/g)?.length ?? 0) * 0.18);
 
 /** A new take on one layer. `take` counts the presses, so pressing again gives something else. */
 export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, take = 0): Beat {
@@ -54,6 +76,10 @@ export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, t
     const loose = [el?.hair && el.hair !== "none" ? "hair" : "", el?.cloth === "skirt" || el?.cloth === "cape" ? el.cloth : ""].filter(Boolean).join(" and ");
     b.secondary.text = `${b.driver === "chest" ? "Hands arrive after the chest" : "Chest, head and hands arrive after the hips"}${loose ? `; the ${loose} swings past the stop and settles` : ""}.`;
   }
+  if (layer === "arcs") {
+    if (b.free) b.free = roundArcs(b.free, pick([1.3, 0.75, 1.6]));
+    else b.arc = pick([0.6, 1, 0.3]);
+  }
   if (layer === "intent") b.intent = pick((["confident", "playful", "panicked", "tired", "angry", "sneaky", "sad"] as Intent[]).filter((i) => i !== beat.intent));
   if (layer === "pose") {
     b.edits = undefined;
@@ -73,9 +99,10 @@ export function suggestAll(beat: Beat, el: AnimElement | undefined, take = 0): B
 export function keepLocked(old: Beat, next: Beat): Beat {
   const out = { ...next, id: old.id, el: old.el, locks: old.locks };
   for (const l of old.locks ?? []) {
-    if (l === "pose") Object.assign(out, { move: old.move, keys: old.keys, edits: old.edits, settle: { ...out.settle, pose: old.settle.pose } });
+    if (l === "pose") Object.assign(out, { move: old.move, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
     if (l === "timing") Object.assign(out, { start: old.start, dur: old.dur, antic: { ...out.antic, secs: old.antic.secs }, settle: { ...out.settle, secs: old.settle.secs } });
     if (l === "path") Object.assign(out, { path: old.path, turn: old.turn });
+    if (l === "arcs") Object.assign(out, old.free ? { free: old.free, arc: old.arc } : { arc: old.arc });
     if (l === "spacing") out.spacing = old.spacing;
     if (l === "weight") Object.assign(out, { weight: old.weight, driver: old.driver, force: old.force });
     if (l === "secondary") out.secondary = old.secondary;
@@ -123,7 +150,10 @@ const number = (text: string, re: RegExp) => {
  * before. A name of an element moves that element; otherwise the last one carries on.
  */
 export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: string, start: number): Beat[] {
+  // What someone says is kept whole, however many full stops it has.
+  const lines: string[] = [];
   const clauses = text
+    .replace(/[“"]([^”"]+)[”"]/g, (_, q: string) => ` §${lines.push(q.trim()) - 1}§ `)
     .replace(/\s+/g, " ")
     .split(/(?:(?:\.(?!\d)|[;!?\n])\s*|,?\s+(?:and\s+)?then\s+|,\s+(?:and\s+)?|\s+and\s+(?=\w+(?:s|es)\b)|\s+(?=(?:while|meanwhile|as)\s))/i)
     .map((s) => s.trim())
@@ -140,13 +170,16 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     Object.assign(b, { dur: round(b.dur * k), antic: { ...b.antic, secs: round(b.antic.secs * k) }, settle: { ...b.settle, secs: round(b.settle.secs * k) } });
     if (moveOf(b.move).region !== "arms" && moveOf(b.move).region !== "head") free.set(b.el, b.start + b.dur);
   };
-  for (const raw of clauses) {
+  for (const clause of clauses) {
+    const said = lines[Number(clause.match(/§(\d+)§/)?.[1] ?? -1)];
+    const raw = clause.replace(/\s*§\d+§\s*/g, " ").trim();
     const c = raw.toLowerCase();
     // The first name in the clause is the one who acts.
     const named = doc.elements.map((e) => ({ e, at: c.indexOf(e.name.toLowerCase()) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.e;
     if (named) who = named.id;
     const actor = doc.elements.find((e) => e.id === who);
-    const id = readVerb(c, actor?.kind === "prop");
+    const verb = readVerb(c, actor?.kind === "prop");
+    const id = said && actor?.kind === "character" && (!verb || moveOf(verb).region === "voice") ? "talk" : verb;
     const lands = c.match(/\b(?:lands?|ends?|finish(?:es)?|settles?)\b.*?\b(crouch|stand|sit|kneel|cheer|droop|lie|pose|proud)/)?.[1];
     if (!id || (lands && last?.el === who && /^(?:and\s+)?(?:lands?|ends?|finish|settles?)/.test(c))) {
       // "…lands in a crouch" finishes the beat before.
@@ -161,7 +194,7 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     const at = together ? last!.start : Math.max(free.get(who) ?? start, last && last.el !== who ? last.start + last.dur * 0.6 : start);
     let b = makeBeat(who, id, at, { text: raw });
     const m = moveOf(id);
-    const words = raw.replace(/^(?:while|meanwhile|as|and|then)\s+/i, "");
+    const words = said && !raw ? `Says “${said}”` : raw.replace(/^(?:while|meanwhile|as|and|then)\s+/i, "");
     b.label = words.length > 42 ? `${words.slice(0, 40)}…` : words[0].toUpperCase() + words.slice(1);
     b.action = `${words[0].toUpperCase()}${words.slice(1)}.`;
     b.intent = INTENT_WORDS.find(([, re]) => re.test(c))?.[0] ?? last?.intent ?? "neutral";
@@ -179,6 +212,11 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     if (m.id === "turn") b.turn = /\bleft\b/.test(c) ? -90 : /\bright\b/.test(c) ? 90 : (actor?.facing ?? 0) + 180;
     if (m.id === "jump" && Math.hypot(b.path.to[0], b.path.to[2]) > 0.3) b.turn = Math.round((Math.atan2(b.path.to[0], b.path.to[2]) * 180) / Math.PI);
     Object.assign(b, timing(b, actor));
+    if (said || id === "talk") {
+      const line = said ?? "";
+      b.speech = { line, energy: /shout|yell|scream|roar/.test(c) ? 1 : /whisper|mutter|mumble|quiet/.test(c) ? 0.15 : 0.5 };
+      if (id === "talk" && line) b.dur = round(sayFor(line) + b.antic.secs + b.settle.secs);
+    }
     fit(b, c);
     if (!isPose(b.settle.pose)) b.settle.pose = undefined;
     out.push(b);
@@ -250,7 +288,7 @@ export function layOutScript(p: Project, doc: AnimDoc): { doc: AnimDoc; beats: n
         } else if (x.kind === "dialogue") {
           const id = idOf.get(x.characterIds[0]) ?? who;
           const dur = round(clamp(x.end - x.start || x.text.split(/\s+/).length / 2.5, 0.8, 20));
-          next.beats.push(makeBeat(id, "shrug", t, { label: `Says “${x.text.slice(0, 28)}${x.text.length > 28 ? "…" : ""}”`, text: `${x.delivery ? `${x.delivery}: ` : ""}“${x.text}”`, action: `Speaks: “${x.text}”`, dur, settle: { secs: Math.min(0.5, dur / 3), text: "Holds the thought." }, feeling: 0.4 }));
+          next.beats.push(makeBeat(id, "talk", t, { speech: { line: x.text.slice(0, 600), energy: /shout|yell|loud|angr|excited/i.test(x.delivery ?? "") ? 0.9 : /whisper|quiet|soft|mutter/i.test(x.delivery ?? "") ? 0.2 : 0.5 }, label: `Says “${x.text.slice(0, 28)}${x.text.length > 28 ? "…" : ""}”`, text: `${x.delivery ? `${x.delivery}: ` : ""}“${x.text}”`, action: `Speaks: “${x.text}”`, dur, settle: { secs: Math.min(0.5, dur / 3), text: "Holds the thought." }, feeling: 0.4 }));
           on.add(id);
           beats++;
           t += dur + 0.2;

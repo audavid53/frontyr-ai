@@ -24,10 +24,12 @@ export function beatWords(b: Beat, name: string, zero = 0): string {
   const at = b.start - zero;
   const t = (x: number) => s1(at + x);
   const thing = moveOf(b.move).region === "prop";
+  const said = b.speech?.line.trim();
   return (
     `${t(0)}–${t(p.dur)} s, ${name}: ` +
     (p.antic > 0.05 ? `Wind-up (until ${t(p.antic)} s): ${sentence(b.antic.text)}` : "") +
     `${sentence(b.action || b.label)}${pathWords(b)}` +
+    (said ? `Says: “${said}” (${b.speech!.energy > 0.7 ? "loud" : b.speech!.energy < 0.3 ? "quiet" : "speaking"}). ` : "") +
     (p.settle > 0.05 ? `Settle (from ${t(p.antic + p.action)} s): ${sentence(b.settle.text)}` : "") +
     `Pace: ${SPACING_LABEL[b.spacing].toLowerCase()}. ` +
     `Weight: ${b.weight > 0.66 ? "heavy" : b.weight < 0.34 ? "light" : "medium"}${thing ? "" : `, led by the ${BALL_LABEL[b.driver].toLowerCase()}`}. ${sentence(b.force)}` +
@@ -53,6 +55,6 @@ export function shotPrompt(p: Pick<Project, "style" | "characters" | "environmen
     people.length ? `CAST: ${people.join("; ")}` : "",
     `SHOT: ${s1(shot.dur)} seconds. ${SIZE_INFO[shot.size].label}, ${COMPOSITION_INFO[shot.rule].label.toLowerCase()}${shot.on[0] ? ` on ${names.get(shot.on[0]) ?? "the subject"}` : ""}. ${shot.follow > 0.05 ? "The camera travels with the subject, slightly late." : shot.cameraEnd ? "The camera moves slowly from its first framing to its last." : "The camera is still."}`,
     beats.length ? `ACTION, second by second:\n${beats.map((b) => `- ${beatWords(b, names.get(b.el) ?? "Subject", shot.start)}`).join("\n")}` : "",
-    "Follow the block-out for position, timing and pose. Each body part has its own arc; nothing starts or stops together.",
+    "Follow the block-out for position, timing and pose. Head and hands travel in arcs, never straight lines. Each body part has its own arc; nothing starts or stops together. Heads stretch and squash slightly with the words.",
   ].filter(Boolean).join("\n\n");
 }

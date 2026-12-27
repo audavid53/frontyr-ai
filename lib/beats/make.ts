@@ -31,6 +31,8 @@ export function makeBeat(el: string, moveId: string, start: number, over: Partia
     secondary: { amount: 0.6, text: "Head and hands arrive after the hips; hair and cloth swing past and settle." },
     intent: "neutral",
     feeling: 0.7,
+    ...(m.region === "prop" || m.region === "voice" ? {} : { arc: 0.6 }),
+    ...(m.id === "talk" ? { speech: { line: "", energy: 0.5 } } : {}),
     ...over,
   };
 }

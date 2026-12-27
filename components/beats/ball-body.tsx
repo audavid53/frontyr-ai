@@ -2,12 +2,14 @@
 // A character drawn as balls. "Body" joins them with limbs in the character's own colours; "balls" and
 // "dots" show the tracked balls themselves. Every shape is placed from lib/beats/engine.ts each frame.
 import { useRef } from "react";
-import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, SphereGeometry, Vector3 } from "three";
-import { ballAt, bodyAt, cutAge, limbs, rotY, trail, type BallState } from "@/lib/beats/engine";
+import { ballAt, bodyAt, cutAge, faceAt, limbs, rotY, trail, type BallState } from "@/lib/beats/engine";
 import { drawnAt } from "@/lib/beats/make";
 import { BALL_COLOR, BALLS, type AnimElement, type Ball } from "@/lib/beats/types";
 import type { Vec3 } from "@/lib/types";
+import { isWhole } from "@/lib/beats/faces";
+import { eyesPatch, faceTexture, mouthPatch } from "./face-sprite";
 import { useEditorApi, usePlayer, useView } from "./state";
 
 const SPHERE = new SphereGeometry(1, 32, 24);
@@ -69,6 +71,10 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
   const hair = useRef<(Mesh | null)[]>([]);
   const cape = useRef<Mesh>(null);
   const skirt = useRef<Mesh>(null);
+  const eyes = useRef<Mesh>(null);
+  const mouth = useRef<Mesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  const sprites = el.face !== "dots";
   const reg = (k: string) => (m: Mesh | null) => void (m ? parts.current.set(k, m) : parts.current.delete(k));
   const body = look === "body";
   const wide = BUILD[el.build];
@@ -126,6 +132,12 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
       face.current.position.set(...h.p);
       face.current.rotation.set((s.headPitch * Math.PI) / 180, (s.headYaw * Math.PI) / 180, 0, "YXZ");
       face.current.scale.set(H / Math.sqrt(h.squash), H * h.squash, H / Math.sqrt(h.squash));
+    }
+    if (sprites && eyes.current && mouth.current) {
+      const f = faceAt(compiled, el.id, t);
+      eyes.current.visible = !isWhole(f.mouth);
+      eyes.current.geometry = eyesPatch(f.eyes);
+      mouth.current.geometry = mouthPatch(f.mouth);
     }
     // Loose parts hang from springs that follow the body late.
     const since = cutAge(compiled, el.id, t);
@@ -211,6 +223,7 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
   return (
     <group
       onClick={(e) => {
+        if (e.delta > 4) return;
         e.stopPropagation();
         onSelect();
       }}
@@ -234,9 +247,18 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
       ))}
       {body ? (
         <>
-          {/* The face: a flat place on the head ball. Expression sprites go here later. */}
           <group ref={face}>
-            {[-1, 1].map((x) => (
+            {sprites ? (
+              <>
+                <mesh ref={eyes} frustumCulled={false} scale={RADIUS.head * (1 + (wide - 1) * 0.15)} renderOrder={2}>
+                  <meshBasicMaterial map={faceTexture(invalidate)} transparent depthWrite={false} toneMapped={false} />
+                </mesh>
+                <mesh ref={mouth} frustumCulled={false} scale={RADIUS.head * (1 + (wide - 1) * 0.15)} renderOrder={3}>
+                  <meshBasicMaterial map={faceTexture(invalidate)} transparent depthWrite={false} toneMapped={false} />
+                </mesh>
+              </>
+            ) : null}
+            {(sprites ? [] : [-1, 1]).map((x) => (
               <group key={x} position={[x * 0.04, 0.012, 0.094]}>
                 <mesh geometry={SPHERE} scale={[0.0165, 0.025, 0.012]}>
                   <meshBasicMaterial color="#1d1712" />
@@ -249,9 +271,11 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
                 </mesh>
               </group>
             ))}
-            <mesh geometry={SPHERE} position={[0, -0.014, 0.108]} scale={[0.02, 0.016, 0.017]}>
-              {skin}
-            </mesh>
+            {sprites ? null : (
+              <mesh geometry={SPHERE} position={[0, -0.014, 0.108]} scale={[0.02, 0.016, 0.017]}>
+                {skin}
+              </mesh>
+            )}
           </group>
           {el.hair !== "none"
             ? Array.from({ length: el.hair === "long" ? 5 : 3 }, (_, i) => (

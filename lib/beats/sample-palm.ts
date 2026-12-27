@@ -47,6 +47,7 @@ export function palmDoc(): AnimDoc {
         secondary: { amount: 0.12, text: "The topknot streams up; the skirt rides up, then flops at the stop." },
         intent: "confident",
         feeling: 0,
+        arc: 0,
       }),
       makeBeat(hero.id, "leap", 0.91, {
         id: "beat-leap",
@@ -63,6 +64,7 @@ export function palmDoc(): AnimDoc {
         secondary: { amount: 0.12, text: "The right hand and foot trail. The topknot and skirt swing past and settle." },
         intent: "confident",
         feeling: 0,
+        arc: 0,
         turn: 0,
       }),
       makeBeat(hero.id, "toss", 1.3, {
@@ -77,6 +79,7 @@ export function palmDoc(): AnimDoc {
         secondary: { amount: 0.12, text: "The empty hand floats down last." },
         intent: "confident",
         feeling: 0,
+        arc: 0,
       }),
       makeBeat(nut.id, "prop-toss", 1.47, {
         id: "beat-nut",
@@ -88,6 +91,7 @@ export function palmDoc(): AnimDoc {
         catchBy: { to: hero.id, ball: "handL" },
         intent: "confident",
         feeling: 0,
+        arc: 0,
       }),
     ],
     shots: [

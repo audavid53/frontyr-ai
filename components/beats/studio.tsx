@@ -12,7 +12,7 @@ import { pickMime } from "@/components/studio/render/recorder";
 import { compile } from "@/lib/beats/engine";
 import { shotPrompt } from "@/lib/beats/words";
 import { docEnd, emptyDoc, type AnimDoc } from "@/lib/beats/types";
-import { PALM_SAMPLE_ID } from "@/lib/beats/sample-palm";
+import { hasReference } from "@/lib/beats/references";
 import { useProjects } from "@/lib/store";
 import { ASPECTS, type Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -69,13 +69,13 @@ export function BeatStudio({ project }: { project: Project }) {
   const commit = useCallback(() => {
     if (pending.current) edit(() => {});
   }, [edit]);
-  const api: EditorApi = useMemo(() => ({ project, doc, compiled, aspect, edit, live, commit }), [project, doc, compiled, aspect, edit, live, commit]);
+  const api: EditorApi = useMemo(() => ({ project, doc, compiled, aspect, edit, live, commit, show: setDraft }), [project, doc, compiled, aspect, edit, live, commit]);
 
   // A different project starts at its beginning, with nothing selected.
   useEffect(() => {
     usePlayer.setState({ t: 0, playing: false });
     const empty = !useProjects.getState().projects[project.id]?.anim?.elements.length;
-    useView.getState().set({ sel: null, ball: null, mode: "action", camera: "shot", reference: false, panel: window.innerWidth < 1024 ? null : empty ? "elements" : "beats" });
+    useView.getState().set({ sel: null, ball: null, mode: "action", camera: "shot", orbit: false, reference: false, panel: window.innerWidth < 1024 ? null : empty ? "elements" : "beats" });
     return () => usePlayer.getState().play(false);
   }, [project.id]);
 
@@ -121,7 +121,7 @@ export function BeatStudio({ project }: { project: Project }) {
           <input key={project.title} aria-label="Project name" defaultValue={project.title} maxLength={120} onBlur={(e) => e.target.value.trim() && e.target.value !== project.title && update(project.id, (d) => void (d.title = e.target.value.trim()))} className="h-9 w-24 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 text-sm font-bold outline-none hover:bg-black/5 focus:bg-white focus:ring-2 focus:ring-brand-300 lg:max-w-64" />
           <div className="flex rounded-xl bg-muted p-1" role="radiogroup" aria-label="View">
             {(["action", "layout"] as const).map((m) => (
-              <button key={m} role="radio" aria-checked={mode === m} onClick={() => set({ mode: m, ...(m === "layout" ? { camera: "shot", panel: window.innerWidth < 1024 ? null : "shots" } : {}) })} className={cn("h-7 rounded-lg px-3 text-xs font-bold", mode === m ? "bg-white text-brand-800 shadow-sm" : "text-muted-foreground")}>
+              <button key={m} role="radio" aria-checked={mode === m} onClick={() => set({ mode: m, orbit: false, ...(m === "layout" ? { camera: "shot", panel: window.innerWidth < 1024 ? null : "shots" } : {}) })} className={cn("h-7 rounded-lg px-3 text-xs font-bold", mode === m ? "bg-white text-brand-800 shadow-sm" : "text-muted-foreground")}>
                 {m === "action" ? "Action" : "Layout"}
               </button>
             ))}
@@ -177,7 +177,7 @@ export function BeatStudio({ project }: { project: Project }) {
                   </Toggle>
                 </>
               ) : null}
-              {project.id === PALM_SAMPLE_ID ? (
+              {hasReference(project.id) ? (
                 <Toggle on={reference} onClick={() => set({ reference: !reference })} label="Show the balls measured from the lesson">
                   <span className="whitespace-nowrap">Compare with the video</span>
                 </Toggle>
@@ -237,10 +237,10 @@ function ExportSheet({ api: { project, doc }, onClose }: { api: EditorApi; onClo
     const canvas = document.querySelector<HTMLCanvasElement>("[data-stage] canvas");
     if (!canvas || !end || typeof MediaRecorder === "undefined") return toast("There is nothing to record yet.", "error");
     const view = useView.getState();
-    const before = { sel: view.sel, arcs: view.arcs, camera: view.camera, reference: view.reference };
+    const before = { sel: view.sel, arcs: view.arcs, camera: view.camera, orbit: view.orbit, reference: view.reference };
     const { loop } = usePlayer.getState();
     stop.current = false;
-    view.set({ sel: null, arcs: false, camera: "shot", reference: false });
+    view.set({ sel: null, arcs: false, camera: "shot", orbit: false, reference: false });
     usePlayer.setState({ playing: false, loop: false, t: 0 });
     await new Promise((r) => setTimeout(r, 400));
     const mime = pickMime();

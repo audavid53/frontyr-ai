@@ -3,6 +3,7 @@
 import { COURIER_SAMPLE_ID, COURIER_SAMPLE_VERSION, nightCourierProject } from "./sample-courier";
 import { LAB_SAMPLE_VERSION, labShortProject } from "./samples";
 import { PALM_SAMPLE_ID, PALM_SAMPLE_VERSION, palmProject } from "./beats/sample-palm";
+import { CHAIR_SAMPLE_ID, CHAIR_SAMPLE_VERSION, chairProject } from "./beats/sample-chair";
 import type { Project } from "./types";
 
 export interface Sample {
@@ -15,6 +16,7 @@ export interface Sample {
 
 export const SAMPLES: Sample[] = [
   { id: PALM_SAMPLE_ID, version: PALM_SAMPLE_VERSION, title: "Down the palm", blurb: "The new animation editor: two overlapping beats on a body made of balls.", make: palmProject },
+  { id: CHAIR_SAMPLE_ID, version: CHAIR_SAMPLE_VERSION, title: "The long way home", blurb: "Acting to a line of dialogue: free arcs for the head and hand, a talking mouth and a face.", make: chairProject },
   { id: COURIER_SAMPLE_ID, version: COURIER_SAMPLE_VERSION, title: "Night Courier", blurb: "Four block-out oners: follow, lead, orbit and crane on colour-coded block bodies.", make: nightCourierProject },
   { id: "sample-lab-short", version: LAB_SAMPLE_VERSION, title: "Lab Short", blurb: "A fully directed comedy short: script, cast, sets, cut coverage.", make: labShortProject },
 ];

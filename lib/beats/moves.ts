@@ -18,11 +18,11 @@ export interface MoveKey {
 export interface Move {
   id: string;
   label: string;
-  group: "Travel" | "Body" | "Arms and head" | "Objects";
+  group: "Travel" | "Body" | "Arms and head" | "Speech" | "Objects";
   /** Words that mean this move. */
   verbs: string[];
   /** The part of the body it takes over; the rest carries on with whatever it was doing. */
-  region: "body" | "arms" | "head" | "prop";
+  region: "body" | "arms" | "head" | "voice" | "prop";
   keys: MoveKey[];
   /** Steps along the path instead of key poses. */
   gait?: "walk" | "run" | "sneak";
@@ -178,6 +178,11 @@ export const MOVES: Move[] = [
     keys: [k("antic", 0.8, "stretch", { amount: 0.2 }), k("action", 0.3, "droop"), k("action", 0.6, "stand"), k("action", 0.9, "droop", { amount: 0.6 })],
     dur: 0.9, antic: 0.12, settle: 0.25, driver: "head",
     words: { antic: "The chin lifts.", action: "Nods", settle: "Comes to rest.", force: "From the neck." },
+  }),
+  move({
+    id: "talk", label: "Speak", group: "Speech", region: "voice", verbs: ["say", "speak", "talk", "tell", "ask", "reply", "shout", "yell", "whisper", "explain", "announce", "mutter", "argue"], keys: [],
+    dur: 2.6, antic: 0.2, settle: 0.4, driver: "head", spacing: "constant",
+    words: { antic: "Breathes in; the head lifts.", action: "Speaks", settle: "The last word hangs, then the hands float down.", force: "The strong word of each phrase drives the head down and under; the hand swings out after it." },
   }),
   move({
     id: "prop-toss", label: "Fly to a hand", group: "Objects", region: "prop", verbs: ["fly", "be tossed"], keys: [],

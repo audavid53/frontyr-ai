@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 import { mapBeats, type BeatsAI } from "@/lib/beats/ai";
 import { compose, project, review } from "@/lib/beats/compose";
 import { keepLocked, layOutScript, readBeats, suggest } from "@/lib/beats/direct";
-import { ballAt, bodyAt, compile, dist, pathAt, phases, propAt, spacingAt } from "@/lib/beats/engine";
+import { bow } from "@/lib/beats/arcs";
+import { critique } from "@/lib/beats/critique";
+import { ballAt, bodyAt, compile, dist, faceAt, freeFrom, pathAt, phases, propAt, setFree, spacingAt } from "@/lib/beats/engine";
 import { coverBeats, drawnAt, makeBeat, makeElement, makeShot } from "@/lib/beats/make";
 import { MOVES } from "@/lib/beats/moves";
 import { PALM_HEIGHT, PALM_TRACK, palmAt } from "@/lib/beats/reference-palm";
+import { CHAIR_HEIGHT, CHAIR_OFFSET, CHAIR_TRACK, chairAt } from "@/lib/beats/reference-chair";
+import { chairDoc } from "@/lib/beats/sample-chair";
+import { sceneWords } from "@/lib/beats/scene-words";
+import { speechPlan } from "@/lib/beats/speech";
 import { palmDoc } from "@/lib/beats/sample-palm";
 import { BALLS, emptyDoc, SPACINGS, STYLES, type AnimDoc, type Ball } from "@/lib/beats/types";
 import { labShortProject } from "@/lib/samples";
@@ -119,7 +125,7 @@ describe("directing", () => {
     expect(d.shots[0].dur).toBeGreaterThan(5 + d.beats[0].dur);
   });
   it("drops what the AI cannot name and clamps the rest", () => {
-    const one: BeatsAI["beats"][number] = { element: "a", move: "jump", label: "Jumps", start: -4, anticipationSeconds: 0.3, actionSeconds: 9999, settleSeconds: 0.2, anticipation: "", action: "", settle: "", endPose: "nonsense", path: { shape: "arc", to: { x: 1e9, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 7, driver: "hips", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, keys: null };
+    const one: BeatsAI["beats"][number] = { element: "a", move: "jump", label: "Jumps", start: -4, anticipationSeconds: 0.3, actionSeconds: 9999, settleSeconds: 0.2, anticipation: "", action: "", settle: "", endPose: "nonsense", path: { shape: "arc", to: { x: 1e9, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 7, driver: "hips", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, free: null, arc: 0.6, speech: null, eyes: null, mouth: null };
     const out = mapBeats({ beats: [one, { ...one, element: "nobody" }, { ...one, move: "teleport" }] }, cast.elements, "x");
     expect(out).toHaveLength(1);
     expect(out[0].start).toBe(0);
@@ -148,5 +154,131 @@ describe("layout", () => {
     const [head, foot] = (["head", "footL"] as const).map((b) => project(shot.camera, 16 / 9, ballAt(c, "villager", b, 2.8)).y);
     expect(head - foot).toBeGreaterThan(0.9);
     expect(review(c, shot, 16 / 9).length).toBeGreaterThan(1);
+  });
+});
+
+describe("the seated speech lesson", () => {
+  const c = compile(chairDoc());
+  it("puts the head and the hand where they were measured, on average within 2% of the body's height", () => {
+    const who = c.doc.beats.find((b) => b.speech)!.el;
+    for (const b of ["head", "handR"] as const) {
+      const off = CHAIR_TRACK.flatMap(([at]) => {
+        const t = at + CHAIR_OFFSET;
+        const m = chairAt(t)?.[b];
+        if (!m) return [];
+        const p = ballAt(c, who, b, t);
+        return [Math.hypot(p[0] - m[0], p[1] - m[1]) / CHAIR_HEIGHT];
+      });
+      expect(off.length, b).toBeGreaterThan(10);
+      expect(off.reduce((x, y) => x + y, 0) / off.length, b).toBeLessThan(0.02);
+    }
+  });
+});
+
+describe("free motion", () => {
+  const free = {
+    balls: {
+      head: [{ t: 0.3, p: [0, 0.92, 0.03] }, { t: 0.6, p: [-0.12, 0.8, 0.08] }, { t: 1, p: [-0.2, 0.88, 0.05] }],
+      handR: [{ t: 0.25, p: [-0.1, 0.5, 0.2] }, { t: 0.5, p: [-0.3, 0.42, 0.28] }, { t: 0.75, p: [-0.45, 0.7, 0.2] }, { t: 1, p: [-0.3, 0.5, 0.2] }],
+    },
+  } as NonNullable<AnimDoc["beats"][number]["free"]>;
+  const doc = () => {
+    const walk = makeBeat("a", "walk", 0);
+    const act = makeBeat("a", "idle", walk.dur, { dur: 2 });
+    setFree(act, free);
+    return docOf({ beats: [walk, act] });
+  };
+  it("sets off from wherever the last beat ended and never pops", () => {
+    const d = doc();
+    const c = compile(d);
+    for (const b of BALLS)
+      for (let t = d.beats[1].start - 0.2; t < d.beats[1].start + 2.3; t += 1 / 60) expect(dist(ballAt(c, "a", b, t), ballAt(c, "a", b, t + 1 / 60)), `${b} ${t}`).toBeLessThan(0.12);
+  });
+  it("goes through the keys it was given", () => {
+    const d = docOf({ beats: [makeBeat("a", "idle", 0, { dur: 2 })] });
+    setFree(d.beats[0], free);
+    const c = compile(d);
+    const H = d.elements[0].height;
+    for (const k of free.balls.handR!) {
+      const p = ballAt(c, "a", "handR", k.t * 2).map((v) => v / H);
+      const yaw = (d.elements[0].facing * Math.PI) / 180;
+      const want = [k.p[0] * Math.cos(yaw) + k.p[2] * Math.sin(yaw), k.p[1], -k.p[0] * Math.sin(yaw) + k.p[2] * Math.cos(yaw)];
+      const at = d.elements[0].pos.map((v) => v / H);
+      expect(Math.hypot(...p.map((v, i) => v - at[i] - want[i]))).toBeLessThan(0.06);
+    }
+  });
+  it("can take over from a ready-made move without changing how it looks", () => {
+    const d = docOf({ beats: [makeBeat("a", "jump", 0)] });
+    const c = compile(d);
+    const f = freeFrom(c, d.beats[0])!;
+    const e = structuredClone(d);
+    setFree(e.beats[0], f);
+    const g = compile(e);
+    for (const b of BALLS) {
+      let sum = 0;
+      for (let i = 0; i <= 40; i++) sum += dist(ballAt(c, "a", b, (d.beats[0].dur * i) / 40), ballAt(g, "a", b, (d.beats[0].dur * i) / 40));
+      expect(sum / 41, b).toBeLessThan(0.05);
+    }
+  });
+  it("keeps the AI's numbers inside a body's limits", () => {
+    const one: BeatsAI["beats"][number] = { element: "a", move: "free", label: "Reaches", start: 0, anticipationSeconds: 0.2, actionSeconds: 1, settleSeconds: 0.3, anticipation: "", action: "", settle: "", endPose: null, path: { shape: "arc", to: { x: 3, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 0.5, driver: "chest", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, arc: 0.6, speech: { line: "Hello there", energy: 4 }, eyes: "happy", mouth: null, free: { balls: [{ ball: "footL", keys: [{ t: 2, x: 0.1, y: -5, z: 0 }, { t: 0.2, x: 900, y: 0.03, z: 0 }] }], look: [{ t: 0.5, yaw: 400, pitch: 0 }] } };
+    const [b] = mapBeats({ beats: [one] }, [{ id: "a", kind: "character" }], "x");
+    expect(b.free!.balls.footL!.map((k) => k.t)).toEqual([0.2, 1]);
+    expect(b.free!.balls.footL![1].p[1]).toBe(0);
+    expect(b.free!.look![0].yaw).toBe(110);
+    expect([b.path.shape, b.speech!.energy, b.face!.eyes]).toEqual(["none", 1, "happy"]);
+  });
+  it("bends a straight line and leaves its ends alone", () => {
+    const at = bow([0, 1], [[0, 0, 0], [1, 0, 0]], null, 1);
+    expect(Math.hypot(at(0.5)[1], at(0.5)[2])).toBeGreaterThan(0.03);
+    for (const t of [0, 1]) expect(Math.hypot(...at(t))).toBeLessThan(1e-9);
+  });
+});
+
+describe("the motion check", () => {
+  const act = (handR: number[][]) => {
+    const d = docOf({ beats: [makeBeat("a", "idle", 0, { dur: 1.5 })] });
+    setFree(d.beats[0], { balls: { handR: handR.map(([t, x, y, z]) => ({ t, p: [x, y, z] })) } } as Parameters<typeof setFree>[1]);
+    return critique(compile(d), d.beats[0], 16 / 9).map((n) => n.text);
+  };
+  it("sees a hand under the floor and an arm that is too long", () => {
+    expect(act([[0.5, -0.2, 0.2, 0.2], [1, -0.2, -0.3, 0.1]]).join()).toContain("under the floor");
+    expect(act([[0.5, -0.8, 0.9, 0.2], [1, -1.4, 1, 0.1]]).join()).toContain("farther from the chest");
+  });
+  it("finds a straight swing and accepts the same swing in an arc", () => {
+    const hold = [0.15, -0.21, 0.44, 0.05];
+    const line = act([hold, [0.4, -0.22, 0.6, 0.23], [0.55, -0.24, 0.75, 0.4], [0.7, -0.26, 0.9, 0.55], [1, -0.26, 0.9, 0.55]]);
+    const arc = act([hold, [0.4, -0.4, 0.5, 0.2], [0.55, -0.48, 0.7, 0.28], [0.7, -0.3, 0.95, 0.3], [1, -0.28, 0.93, 0.3]]);
+    expect(line.join()).toContain("straight line");
+    expect(arc.join()).not.toContain("straight line");
+  });
+});
+
+describe("speech", () => {
+  it("turns quoted words into a spoken beat, full stops and all", () => {
+    const beats = readBeats('Mia walks to the door, then says "Wait. That was EASY!"', docOf({}), "a", 0);
+    expect(beats.at(-1)!.move).toBe("talk");
+    expect(beats.at(-1)!.speech!.line).toBe("Wait. That was EASY!");
+  });
+  it("leans on the word in capitals", () => {
+    const p = speechPlan("That was EASY for me", 2, 0.5);
+    expect(p.syllables.length).toBeGreaterThan(4);
+    expect(p.accents.map((a) => a.word)).toEqual(["EASY"]);
+  });
+  it("moves the mouth and shows a chosen face", () => {
+    const d = docOf({ beats: [makeBeat("a", "talk", 0, { dur: 3, speech: { line: "What a beautiful morning to go home", energy: 0.8 }, face: { eyes: "happy" } })] });
+    const c = compile(d);
+    const mouths = new Set(Array.from({ length: 60 }, (_, i) => faceAt(c, "a", i / 20).mouth));
+    expect(mouths.size).toBeGreaterThan(3);
+    expect(faceAt(c, "a", 1).eyes).toBe("happy");
+  });
+});
+
+describe("what the AI is told about the scene", () => {
+  it("places things from the actor's side", () => {
+    const d = docOf({ elements: [person(), makeElement({ id: "t", kind: "prop", name: "Table", pos: [0, 0, 2] })] });
+    const words = sceneWords(compile(d), "a", 0, 16 / 9);
+    expect(words).toContain("- Table");
+    expect(words).toContain("handR");
   });
 });
