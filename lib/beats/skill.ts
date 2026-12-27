@@ -1,48 +1,77 @@
-// The ball-body animation skill: what the app knows about good movement, in one place. The Skill panel shows
-// it, the beat writer (app/api/ai/beats) is given it, and lib/beats/engine.ts carries the same rules out.
-import { STYLES } from "./types";
+// The acting and animation skill: what the app knows about good movement, in one place. The Style panel shows it,
+// the beat writer (app/api/ai/beats) is given it, and the engine, the manners and the checks carry the same rules out.
+// It is made of principles taken from studying motion. It holds no motion to copy.
+import { AIM_POSTURE } from "./aims";
+import { MANNERS } from "./acting";
+import { POSES, type PoseId } from "./poses";
+import { BALLS, STYLES, type AnimElement } from "./types";
 
 export const PRINCIPLES: { title: string; text: string }[] = [
-  { title: "Everything is a bouncing ball", text: "Hips, chest, head, hands and feet are balls on strings. Each one draws its own arc with its own timing. Start with the hips alone: if that ball reads as heavy, light or scared, the body will too." },
-  { title: "Never move the balls together", text: "The driver goes first and the rest arrive link by link. The distance between hips and chest opening and closing is where the energy is. If the two trace the same curve, the move is stiff." },
-  { title: "Anticipation, action, settle", text: "A move is wound up, spent and paid for. The wind-up goes the other way. The settle passes the final pose, comes back and rests." },
-  { title: "Every ball draws an arc", text: "Nothing alive moves in a straight line. A head going from side to side dips under, in a U. A hand travels in loops: drawn in and low first, then out and over, and home by another way. Check the line each ball leaves behind: it should look drawn in one stroke." },
-  { title: "The arcs do not share a clock", text: "In the seated speech the hand reaches every turn about four frames after the head, and the chest goes just before it. The same idea arrives in three places at three moments." },
-  { title: "Speech is movement", text: "A line has one strong word per phrase. The head lifts before it, scoops under on it and comes up on the far side. Open vowels stretch the head, closed lips squash it. Small words get small moves, and most words get none." },
-  { title: "A hold is alive", text: "Between ideas the pose floats a tiny way on, in the direction it was going. It never freezes and never sets off early." },
-  { title: "Timing is weight, spacing is force", text: "How long says how heavy. How the distance is shared between frames says what pushed. In the air a ball is slow at the top and fast at the bottom, whatever the mood." },
-  { title: "Contrast makes rhythm", text: "Fast against slow, long against short. The palm slide drops three metres in a third of a second, jams in two frames, then takes most of a second to rise and pose." },
-  { title: "Squash keeps its volume", text: "Speed makes a ball longer along its travel, a hit makes it flatter and wider. Heavy bodies fold more and wobble less." },
-  { title: "Loose parts are late", text: "Hair, cloth, tails and chains start late, pass the stop and swing back. They show the force after the body has finished." },
-  { title: "Intent bends everything", text: "Decide why before how. Panic raises the hands and cuts the wind-up; tiredness drops the head and doubles the time." },
-  { title: "One idea at a time", text: "Overlap beats so that one is ending while the next begins, but let only one ask for the eye." },
+  { title: "Few poses, each one a drawing", text: "Tell the beat in three to six whole-body poses that could stand alone as a comic strip. If a pose can be taken out and the story still reads, take it out. The in-betweens, the lag and the arcs are worked out from the poses." },
+  { title: "Push the pose, then the opposite", text: "One clear line runs from the feet through the spine to the head: curved forward, curved back or leaning. Emphasis comes from the change between two poses, so bend one way before you bend the other. Fold before you stretch, go small before you go big." },
+  { title: "Squash and stretch the whole pose", text: "An impact is a pose where hips, chest and head crowd together and the shoulders rise. A burst is a pose where they pull apart in one long line. Save the biggest one for the moment the beat is about." },
+  { title: "Easing belongs to the driver", text: "Start from the part that leads. It eases in when it lets go, pushes off or falls. It eases out when something arrives, reaches or is caught. A wind-up eases both ways and is held for a moment. A change of mind snaps and holds. Constant is only for sliding and rolling." },
+  { title: "Everything is a bouncing ball", text: "Hips, chest, head, hands and feet are balls on strings. If the hips alone read as heavy, light or scared, the body will too." },
+  { title: "Hips and head balance each other", text: "When the hips go back the head goes forward. The weight stays over the feet until the moment it is given up, and that moment is where the fall gets fast." },
+  { title: "Down is fast, up is slow", text: "In the sitting studies the last drop took three to six frames, half a second when it was done with care. Coming back up took three to seven times as long, and it uncurled in order: hips, chest, head." },
+  { title: "Nothing arrives together", text: "One hand lands, then the other. The head comes last, or first when the thought leads. Two hands doing the same thing at the same time look like a puppet: let one side start, do more, or stay." },
+  { title: "Shoulders carry the attitude", text: "Low and back is sure. Low and forward is spent or sorry. High and forward hides something or is cold. High and back is a fright. One up is a doubt or a joke. They lift on the breath before a strong word and drop on the word." },
+  { title: "Conversation is smaller than acting", text: "A person talking to someone keeps one posture for a whole thought. The want is in how the chest leans, where the shoulders are and where the eyes go. Gestures come from the elbow, stay between waist and chest, and most words get none. Change the pose when the thought changes, not when the sentence does." },
+  { title: "The listener is acting too", text: "They stay almost still, tip the head, breathe, and answer with the face a moment after the point lands. A look away starts a thought and a look back ends it." },
+  { title: "Eyes first, then the body", text: "Eyes, head, chest, hips, in that order, when someone decides to move. The other way round when something moves them. If the eyes stay on something else, the body does the job badly, and that is a character." },
+  { title: "A pause before a reaction", text: "News takes a moment to land. Hold two to six frames of nothing between the cause and the first sign of it. The bigger the shock, the stiller that moment; then the body closes before it bursts." },
+  { title: "Business shows who they are", text: "What happens just before and just after an action says more than the action: a glance back, a hand that tests the seat, a skirt smoothed, no glance at all." },
+  { title: "Contrast and stillness", text: "Fast against slow, a heavy body against delicate hands. After a big moment do almost nothing. A hold floats a little and never freezes." },
+  { title: "Every ball draws an arc", text: "A head going across dips under, in a U. A hand is drawn in and low before it goes out, and comes home by another way." },
+  { title: "Speech is movement", text: "One strong word per phrase. The head lifts before it, scoops under on it and comes up on the far side. The hand reaches each turn about four frames after the head." },
+  { title: "Loose parts are late", text: "Hair, cloth and chains start late, pass the stop and swing back." },
 ];
 
-export const BEAT_SKILL = `BALL-BODY ANIMATION SKILL
-A character is seven balls: hips, chest, head, handL, handR, footL, footR. The rest of the body hangs between them.
+const f = (v: number) => String(Math.round(v * 100) / 100).replace(/^(-?)0\./, "$1.");
+const MEASURED: PoseId[] = ["stand", "sit", "crouch", "kneel", "kneel-both", "kneel-low", "sit-back", "reach-low", "push-lean", "punch-back", "stretch", "droop", "lie"];
+const poseTable = MEASURED.map((id) => `- ${id}: ${BALLS.map((b) => `${b} ${POSES[id].balls[b].map(f).join(",")}`).join(" · ")}`).join("\n");
+
+export const BEAT_SKILL = `ACTING AND ANIMATION SKILL
+A character is seven balls (hips, chest, head, handL, handR, footL, footR) with elbows, knees and shoulders between them.
 ${PRINCIPLES.map((p) => `- ${p.title}. ${p.text}`).join("\n")}
 
+READING A THIN DIRECTION
+The person directing may not be an animator. "Character sits" is a complete request. Before you pose anything, decide as a director would, and write it in "reading" in one or two plain sentences:
+1. Who is this? Use their manner, build and name, and what they were just doing. With nothing to go on, choose something specific that fits the scene, never "neutral".
+2. What do they want, and is it easy for them?
+3. Which one moment is the beat about? That pose gets the most stretch or squash and the clearest change of speed.
+4. What small business before or after shows who they are?
+5. Which part leads, and what do the shoulders do?
+Stay inside what was asked: add attitude and business, not plot. When the direction is specific, follow it exactly.
+
+MANNERS (how kinds of people do anything)
+${MANNERS.map((m) => `- ${m.id}: ${m.principle}`).join("\n")}
+
+WHAT A SPEAKER WANTS (posture under the words)
+${Object.entries(AIM_POSTURE).map(([id, a]) => `- ${id}: ${a.blurb}`).join("\n")}
+
 NUMBERS
-- In the air: seconds = 2 × √(2 × height / 9.8). A drop takes half of that. The action of a jump is only its air time.
-- Walk 1.4 m/s, run 5 m/s, sneak 0.6 m/s. Twice the size moves about 1.4 times slower.
-- Wind-up 0.1 to 0.2 s when quick, 0.3 to 0.6 s when heavy. Settle 0.3 to 0.8 s: contact, lowest point, past the pose, pose.
-- A snap is a few frames of travel with a hold on both sides.
-- Give the pose that matters 0.3 s or more of hold: leave a gap before the next beat.
+- In the air: seconds = 2 × √(2 × height / 9.8). A drop takes half of that.
+- Walk 1.4 m/s, run 5 m/s, sneak 0.6 m/s.
+- Wind-up 0.1 to 0.2 s when quick, 0.3 to 0.6 s when heavy or elegant. A hit or a drop onto a seat 0.13 to 0.25 s. The squash after it comes 0.06 to 0.15 s later. Coming back from it 0.35 to 0.9 s.
+- Hold the pose that matters 0.3 s or more.
 
-DRAWING FREE MOTION (move "free")
-- Draw each ball on its own: its own keys, at its own times (t from 0 to 1 through the whole beat). Do not give several balls the same times.
-- Units are body heights from the floor point the character stands on when the beat begins: x = its left, y = up, z = the way it faces then. Travel is part of the arcs: if the body moves 2 heights forward, the hips' z goes from 0 to 2 and the feet step there one after the other.
-- Standing: hips 0,.47,0 · chest 0,.68,0 · head 0,.89,.02 · handL .21,.44,.05 · handR -.21,.44,.05 · footL .1,.03,.03 · footR -.1,.03,.03. The scene tells you where the balls really are when the beat begins. The arcs start there by themselves: your first key is where the ball goes next.
-- Between keys a smooth curve is drawn. Put a key at each turn of the arc and one in the middle of a wide swing, off the straight line. Two keys almost on top of each other are a hold: move the second a little (.01 to .03) so it floats.
-- 4 to 8 keys a second for a busy hand, 2 to 4 for a head, fewer for hips. A ball you leave out is carried by the one it hangs on; feet you leave out stay planted.
-- Hips to chest and chest to head stay about .21 apart (.14 folded, .27 stretched). A hand stays within .5 of the chest. A foot that carries weight keeps exactly the same numbers. Feet never go below .03, or below the top of what they stand on.
-- Touch and use what is in the scene: put the hand on the table's top, sit on the seat, look at the person spoken to.
+DRAWING KEY POSES
+- 3 to 6 poses for a beat. Up to 8 only when the action truly has more parts. Never add a pose just to smooth something.
+- "at" is seconds from the start of the beat, "ease" is how the body travels into this pose from the one before, "hold" is how long it stays. A pose in the middle of one movement is reached with ease-in and left with ease-out, so the body passes through it without stopping.
+- Units are body heights from the floor point the character stands on when the beat begins: x = its left, y = up, z = the way it faces then. These axes stay put while it moves and turns. "turn" is degrees turned from that first facing, positive towards its left.
+- Give every ball in every pose. A ball that rests on something is in "contacts", and keeps exactly the same numbers as long as it stays there. Its height is the surface plus .03 for hands and feet, plus .085 for hips.
+- The scene tells you where the balls are when the beat begins. That is the pose before your first one. Do not repeat it.
+- Hips to chest and chest to head are .21 apart (.14 folded, .27 stretched). A hand reaches .5 from the chest, a foot .45 from the hips.
+- "stretch" from -1 (squashed) to 1 (stretched) folds or lengthens the trunk of the pose for you: draw the pose natural and set this.
+- "shoulders": up and forward against their resting place, between -.05 and .08. They are never all zero in a character with an attitude.
+- Knees and elbows find their own bend. Give a direction only when the bend tells something: elbows out for a big man, a knee to the side in a crossed leg. Kneeling: the foot goes about .22 behind the hip, the hips to .28, and the knee comes to rest on the floor by itself.
 
-MEASURED EXAMPLE: a big man in a chair makes a point (3.4 s, x negative = his right, on screen left)
-- head, seconds:x,y → .9:.04,.71 · 1.1:0,.75 (lifts) · 1.36:-.03,.72 · 1.53:-.05,.68 · 1.66:-.2,.64 (scoops under) · 1.82:-.23,.66 · 1.96:-.22,.71 (up on the far side) · 2.4:-.19,.71 (floats) · 2.68:-.25,.63 (second hit) · 3.4:-.21,.67
-- right hand → .9:-.38,.31 · 1.22:-.19,.37 (drawn in) · 1.46:-.13,.35 · 1.6:-.12,.3 · 1.78:-.2,.25 (low, the head is already across) · 1.92:-.53,.33 · 2.01:-.58,.43 (widest) · 2.1:-.52,.56 (over the top) · 2.42:-.41,.56 (floats home) · 2.54:-.35,.49 · 2.7:-.32,.3 (lands) · 3.46:-.34,.33 (a small bounce) · 3.74:-.33,.29
+REAL POSES to measure yours against (standing on the spot)
+${poseTable}
 
 FACES
-- Choose eyes and mouth for the thought, not for the whole beat: a change of thought is a new beat. With speech the words move the mouth; set the mouth only for a look the words must not break.`;
+- Choose eyes and mouth for the thought. A change of thought is a new beat. With speech the words move the mouth; set the mouth only for a look the words must not break.`;
 
+export const mannerWords = (el: Pick<AnimElement, "manner">) => MANNERS.find((m) => m.id === el.manner)?.id;
 export const STYLE_NOTES = Object.entries(STYLES).map(([id, s]) => ({ id: id as keyof typeof STYLES, ...s }));

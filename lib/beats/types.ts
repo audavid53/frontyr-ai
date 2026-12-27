@@ -60,12 +60,20 @@ export interface Beat {
   turn?: number;
   /** Hand-made changes to a key pose: key name → ball → metres moved, in world axes. */
   edits?: Record<string, Partial<Record<Ball, Vec3>>>;
-  /** Motion drawn for this beat alone: every ball with its own keys at its own times. It replaces the move's poses. */
+  /** The few whole-body poses this beat is told in. They replace the move's poses; everything between them is worked out. */
+  poses?: BodyKey[];
+  /** The feeling the poses were drawn with. Choosing another one bends them. */
+  drawnFor?: Intent;
+  /** 0…1: how strongly contacts, solid things, balance, gravity and follow-through correct the drawn poses. */
+  physics?: number;
+  /** How the direction was understood, in a sentence or two. */
+  reading?: string;
+  /** Motion drawn ball by ball, each with its own keys. Alone it is the whole beat; with `poses` it replaces just those balls. */
   free?: FreeMotion;
   /** 0…1: how far hands, chest and head bow away from the straight line between two key poses. Missing = 0. */
   arc?: number;
   /** Words spoken during the beat, on top of whatever the body does. */
-  speech?: { line: string; /** 0 murmured … 1 shouted with the whole body. */ energy: number };
+  speech?: { line: string; /** 0 murmured … 1 shouted with the whole body. */ energy: number; /** What the speaker wants from the listener. It sets the posture under the words. */ aim?: Aim };
   /** The face it wears; missing parts follow the intent, and the mouth follows the words. */
   face?: { eyes?: string; mouth?: string };
   /** Older AI beats: whole poses in the three phases. */
@@ -74,6 +82,45 @@ export interface Beat {
   catchBy?: Attach;
   locks?: Layer[];
 }
+
+export const JOINTS = ["elbowL", "elbowR", "kneeL", "kneeR"] as const;
+export type Joint = (typeof JOINTS)[number];
+export const JOINT_LABEL: Record<Joint, string> = { elbowL: "Left elbow", elbowR: "Right elbow", kneeL: "Left knee", kneeR: "Right knee" };
+export type End = "handL" | "handR" | "footL" | "footR";
+export const isEnd = (b: string | null | undefined): b is End => !!b && /^(?:hand|foot)[LR]$/.test(b);
+/** A shoulder against its resting place: up and forward, body heights. */
+export type Shoulder = [up: number, forward: number];
+
+/** One storytelling pose of a beat. Positions are in body heights from the floor point the character stood on when the beat began: x = its left, y = up, z = the way it faced then. */
+export interface BodyKey {
+  id: string;
+  name: string;
+  /** 0…1 through the beat: when the pose is reached. */
+  t: number;
+  /** How the body travels from the pose before into this one. */
+  ease: Spacing;
+  /** Seconds it stays before setting off again. It floats a little, it never freezes. */
+  hold: number;
+  balls: Record<Ball, Vec3>;
+  /** Balls that rest on something here. A ball in contact in two poses running does not move between them. */
+  contacts?: Ball[];
+  shoulders?: { L: Shoulder; R: Shoulder };
+  /** −1 squashed … 1 stretched: the whole pose folds or lengthens and keeps its volume. */
+  stretch?: number;
+  /** Degrees turned from the way it faced when the beat began. */
+  turn?: number;
+  /** Shoulders turned against the hips, degrees. */
+  twist?: number;
+  /** Head turned and tipped against the body, degrees. */
+  look?: [number, number];
+  /** Where an elbow or knee points, as a direction in the body's own axes. Missing = worked out. */
+  bends?: Partial<Record<Joint, Vec3>>;
+  /** Hands and feet turned, tipped and rolled, degrees. */
+  turns?: Partial<Record<End, Vec3>>;
+}
+
+export const AIMS = ["explain", "persuade", "confide", "tease", "refuse", "admit"] as const;
+export type Aim = (typeof AIMS)[number];
 
 export interface ArcKey {
   /** 0…1 through the whole beat. */
@@ -112,6 +159,8 @@ export interface AnimElement {
   pos: Vec3;
   facing: number;
   pose?: string;
+  /** How this character goes about things (lib/beats/acting.ts). */
+  manner?: string;
   /** Expression sprites, or plain dots for eyes. Missing = sprites. */
   face?: "sprites" | "dots";
   /** Props: carried from the start. */
@@ -130,6 +179,18 @@ export interface CameraSetup {
   target: Vec3;
   /** Vertical field of view, degrees. */
   fov: number;
+  /** Tilt to the side, degrees. */
+  roll?: number;
+}
+
+export const CAMERA_MOVES = ["push-in", "pull-back", "close-up", "side-tracking", "backward-tracking", "vertical-arc", "arc-180", "arc-360", "pendulum", "crane-down", "drone", "fpv", "pov", "selfie"] as const;
+export type CameraMoveId = (typeof CAMERA_MOVES)[number];
+export interface CameraMove {
+  id: CameraMoveId;
+  /** 0.25…2: how far it goes, 1 = as named. */
+  amount: number;
+  /** Play it from its end to its start. */
+  reverse?: boolean;
 }
 
 export interface Shot {
@@ -144,6 +205,10 @@ export interface Shot {
   camera: CameraSetup;
   /** The camera ends here (a move across the shot). */
   cameraEnd?: CameraSetup;
+  /** A ready-made camera move, starting from `camera`. It takes the place of `cameraEnd`. */
+  move?: CameraMove;
+  /** How the camera's travel is shared out over the shot. Missing = ease in and out. */
+  spacing?: Spacing;
   /** Ride along with the main subject, 0…1. */
   follow: number;
   /** Where elements are placed when the shot opens. Elements without a mark carry on from the shot before. */
@@ -168,6 +233,28 @@ export interface AnimDoc {
   envId?: string;
   sky: string;
   floor: string;
+  /** Numbers measured from beats that worked, kept so new beats can learn from them (lib/beats/library.ts). */
+  references?: Reference[];
+}
+
+/** What was measured in a piece of motion: how it is built, never the motion itself. */
+export interface Reference {
+  id: string;
+  name: string;
+  /** Words that call it up. */
+  tags: string[];
+  /** Seconds: getting ready, the main move, coming to rest. */
+  secs: { ready: number; move: number; rest: number };
+  /** Number of storytelling poses. */
+  poses: number;
+  /** The ball that leads, and how many frames (24 a second) the others follow it by. */
+  lead: Ball;
+  late: Partial<Record<Ball, number>>;
+  /** Share of the main move at which the leading ball is fastest: under .4 it bursts out, over .6 it falls in. */
+  peak: number;
+  /** How far the head strays from a straight line, as a share of the distance. */
+  arc: number;
+  lesson: string;
 }
 
 export const emptyDoc = (): AnimDoc => ({ v: 1, style: "feature", elements: [], beats: [], shots: [], sky: "#dbe9ef", floor: "#cddcae" });

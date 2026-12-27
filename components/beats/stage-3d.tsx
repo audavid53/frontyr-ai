@@ -7,32 +7,37 @@ import { OrbitControls } from "@react-three/drei";
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3, DataTexture } from "three";
 import { PrimitiveMesh } from "@/components/three/primitive";
 import { shotCamera } from "@/lib/beats/compose";
-import { ballAt, bodyAt, centreAt, freeFrom, originOf, phases, propAt, rotY, setFree } from "@/lib/beats/engine";
+import { ballAt, bodyAt, centreAt, compile, freeFrom, limbs, originOf, phases, poseTimes, propAt, rotY, setFree } from "@/lib/beats/engine";
 import { drawnAt, heldShot } from "@/lib/beats/make";
+import { tick } from "@/lib/beats/clock";
 import { hasReference, measuredAt } from "@/lib/beats/references";
 import { BALL_COLOR, docEnd, type AnimElement, type Ball } from "@/lib/beats/types";
 import { moveOf } from "@/lib/beats/moves";
 import type { Vec3 } from "@/lib/types";
+import { canPose, LAYER_HANDLES, POSE_LAYERS, POSE_LAYER_LABEL, posesFrom, pullHandle, setPoses, toBeat, type Handle, type PoseLayer } from "@/lib/beats/pose-tools";
+import { cn } from "@/lib/utils";
 import { BallBody } from "./ball-body";
 import { useEditorApi, usePlayer, useView } from "./state";
 
 const DEG = Math.PI / 180;
 
-/** Runs the clock while playing, and draws a frame whenever the time moves. */
+/** Runs the clock while playing (just the selected beat, when there is one), and draws a frame whenever the time moves. */
 function Clock() {
   const invalidate = useThree((s) => s.invalidate);
   const { doc } = useEditorApi();
   useEffect(() => usePlayer.subscribe(() => invalidate()), [invalidate]);
   useEffect(() => useView.subscribe(() => invalidate()), [invalidate]);
   useEffect(() => invalidate(), [doc, invalidate]);
+  const fresh = useRef(true);
   useFrame((_, dt) => {
     const p = usePlayer.getState();
-    if (!p.playing) return;
-    const end = docEnd(doc);
-    const next = p.t + Math.min(dt, 0.1);
-    if (next < end) p.seek(next);
-    else if (p.loop && end > 0) p.seek(0);
-    else p.play(false);
+    if (!p.playing) return void (fresh.current = true);
+    const { sel, mode } = useView.getState();
+    const beat = mode === "action" && sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+    const next = tick(p.t, Math.min(dt, 0.1), docEnd(doc), p.loop, fresh.current, beat);
+    fresh.current = false;
+    if (next === null) p.play(false);
+    else p.seek(next);
   }, -2);
   return null;
 }
@@ -97,6 +102,7 @@ function ShotCamera() {
     camera.position.set(...cam.pos);
     camera.up.set(0, 1, 0);
     camera.lookAt(...cam.target);
+    if (cam.roll) camera.rotateZ((cam.roll * Math.PI) / 180);
     camera.fov = cam.fov;
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
@@ -215,7 +221,7 @@ function Arcs() {
     if (!el) return [];
     const dur = phases(beat).dur;
     const n = Math.min(240, Math.max(6, Math.round(dur * 24)));
-    const balls: (Ball | null)[] = el.kind === "prop" ? [null] : ball ? [ball] : beat.free || moveOf(beat.move).region === "voice" ? ["head", "handL", "handR"] : moveOf(beat.move).region === "arms" ? ["handL", "handR"] : ["hips", "head", "footL"];
+    const balls: (Ball | null)[] = el.kind === "prop" ? [null] : ball ? [ball] : beat.free || beat.poses || moveOf(beat.move).region === "voice" ? ["head", "handL", "handR"] : moveOf(beat.move).region === "arms" ? ["handL", "handR"] : ["hips", "head", "footL"];
     return balls.map((b) => {
       const pts = new Float32Array((n + 1) * 3);
       for (let i = 0; i <= n; i++) pts.set(b ? ballAt(compiled, el.id, b, beat.start + (dur * i) / n) : centreAt(compiled, el.id, beat.start + (dur * i) / n), i * 3);
@@ -223,8 +229,9 @@ function Arcs() {
       g.setAttribute("position", new BufferAttribute(pts, 3));
       // The keys of a drawn arc, as bigger dots.
       const own = b ? beat.free?.balls[b] : undefined;
-      const k = own?.length ? new BufferGeometry() : null;
-      if (k) k.setAttribute("position", new BufferAttribute(new Float32Array(own!.flatMap((x) => ballAt(compiled, el.id, b!, beat.start + x.t * dur))), 3));
+      const marks = own?.length ? own.map((x) => x.t * dur) : b && beat.poses ? poseTimes(beat).map((x) => x.t) : [];
+      const k = marks.length ? new BufferGeometry() : null;
+      if (k) k.setAttribute("position", new BufferAttribute(new Float32Array(marks.flatMap((x) => ballAt(compiled, el.id, b!, beat.start + x))), 3));
       return { key: b ?? "prop", g, k, color: b ? BALL_COLOR[b] : el.color };
     });
   }, [arcs, beat, ball, compiled, doc.elements]);
@@ -278,6 +285,92 @@ function Reference() {
   );
 }
 
+const HANDLE_COLOR: Record<string, string> = { shoulderL: "#19d3c5", shoulderR: "#19d3c5", elbowL: "#23a7ff", elbowR: "#ff4b34", kneeL: "#1767ea", kneeR: "#b32a20" };
+const BUILD = { slim: 0.8, average: 1, stocky: 1.32 } as const;
+/** The grips of the pose tool: only the layer being worked on. A ring marks what rests on something. */
+function PoseHandles({ onDown }: { onDown: (h: Handle, at: Vec3, e: ThreeEvent<PointerEvent>) => void }) {
+  const { compiled, doc } = useEditorApi();
+  const { sel, layer, handle, mode } = useView();
+  const playing = usePlayer((s) => s.playing);
+  const refs = useRef(new Map<Handle, Group>());
+  const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+  const el = doc.elements.find((e) => e.id === beat?.el);
+  const on = layer && mode === "action" && !playing && beat?.poses && el;
+  const at = useRef(new Map<Handle, Vec3>());
+  useFrame(({ camera }) => {
+    if (!on) return;
+    const t = drawnAt(doc, usePlayer.getState().t);
+    const s = bodyAt(compiled, el.id, t, true);
+    if (!s) return;
+    const l = limbs(s, 1 + (BUILD[el.build] - 1) * 0.7);
+    const times = poseTimes(beat);
+    const near = beat.poses!.reduce((a, _, i) => (Math.abs(times[i].t + beat.start - t) < Math.abs(times[a].t + beat.start - t) ? i : a), 0);
+    for (const [h, g] of refs.current) {
+      const p = h in s.balls ? s.balls[h as Ball].p : l[h as keyof typeof l];
+      at.current.set(h, p);
+      g.position.set(...p);
+      g.quaternion.copy(camera.quaternion);
+      const k = camera.position.distanceTo(g.position) * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360) * 0.03;
+      g.scale.setScalar(k);
+      const ring = g.children[1];
+      if (ring) ring.visible = !!beat.poses![near].contacts?.includes(h as Ball);
+    }
+  });
+  if (!on) return null;
+  return LAYER_HANDLES[layer].map((h) => (
+    <group key={h} ref={(g) => void (g ? refs.current.set(h, g) : refs.current.delete(h))}>
+      <mesh renderOrder={30}>
+        <circleGeometry args={[1, 28]} />
+        <meshBasicMaterial color={HANDLE_COLOR[h] ?? BALL_COLOR[h as Ball]} depthTest={false} transparent opacity={handle === h ? 1 : 0.82} toneMapped={false} />
+      </mesh>
+      <mesh renderOrder={29}>
+        <ringGeometry args={[1.25, 1.55, 28]} />
+        <meshBasicMaterial color="#16210c" depthTest={false} transparent toneMapped={false} />
+      </mesh>
+      <mesh renderOrder={28}>
+        <circleGeometry args={[handle === h ? 1.28 : 1.14, 28]} />
+        <meshBasicMaterial color="#ffffff" depthTest={false} transparent toneMapped={false} />
+      </mesh>
+      {/* A bigger, unseen target, so a finger can hit it. */}
+      <mesh onPointerDown={(e) => at.current.has(h) && onDown(h, at.current.get(h)!, e)} onClick={(e) => e.stopPropagation()}>
+        <circleGeometry args={[2, 20]} />
+        <meshBasicMaterial depthTest={false} depthWrite={false} transparent opacity={0} />
+      </mesh>
+    </group>
+  ));
+}
+
+/** The poses as they were drawn, behind what physics makes of them. */
+function Ghost() {
+  const { doc } = useEditorApi();
+  const { sel, layer, mode } = useView();
+  const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+  const show = !!layer && mode === "action" && !!beat?.poses && !!beat.physics;
+  const raw = useMemo(() => (show ? compile({ ...doc, beats: doc.beats.map((b) => (b.id === beat!.id ? { ...b, physics: 0 } : b)) }) : null), [show, doc, beat]);
+  const line = useMemo(() => {
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(22 * 3), 3));
+    return g;
+  }, []);
+  useEffect(() => () => line.dispose(), [line]);
+  useFrame(() => {
+    if (!raw || !beat) return;
+    const s = bodyAt(raw, beat.el, drawnAt(doc, usePlayer.getState().t), !usePlayer.getState().playing);
+    if (!s) return;
+    const l = limbs(s);
+    const b = s.balls;
+    const pairs: [Vec3, Vec3][] = [[b.hips.p, b.chest.p], [b.chest.p, b.head.p], [l.shoulderL, l.elbowL], [l.elbowL, b.handL.p], [l.shoulderR, l.elbowR], [l.elbowR, b.handR.p], [l.hipL, l.kneeL], [l.kneeL, b.footL.p], [l.hipR, l.kneeR], [l.kneeR, b.footR.p], [l.shoulderL, l.shoulderR]];
+    pairs.flat().forEach((p, i) => line.attributes.position.setXYZ(i, ...p));
+    line.attributes.position.needsUpdate = true;
+  });
+  if (!show) return null;
+  return (
+    <lineSegments geometry={line} renderOrder={9} frustumCulled={false}>
+      <lineBasicMaterial color="#5a2fd0" depthTest={false} transparent opacity={0.55} toneMapped={false} />
+    </lineSegments>
+  );
+}
+
 const hit = new Vector3();
 const plane = new Plane();
 const ray = new Raycaster();
@@ -326,6 +419,36 @@ function World() {
     window.addEventListener("pointerup", onUp);
   };
 
+  /** Pull part of a key pose: the one that is open, or the nearest. The playhead goes to it. */
+  const onHandle = (h: Handle, e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0 || !beat?.poses?.length) return;
+    const times = poseTimes(beat);
+    const now = usePlayer.getState().t - beat.start;
+    const i = times.reduce((a, x, n) => (Math.abs(x.t - now) < Math.abs(times[a].t - now) ? n : a), 0);
+    const key = beat.poses[i];
+    const at = beat.start + times[i].t;
+    usePlayer.getState().play(false);
+    usePlayer.getState().seek(at);
+    view.set({ handle: h, pose: key.id, ball: h in BALL_COLOR ? (h as Ball) : null });
+    const body = bodyAt(compiled, beat.el, at, true);
+    if (!body) return;
+    const l = limbs(body);
+    const from = h in body.balls ? body.balls[h as Ball].p : l[h as keyof typeof l];
+    drag(e, from, false, (d) =>
+      live((doc) => {
+        const b = doc.beats.find((x) => x.id === beat.id);
+        const n = b?.poses?.findIndex((k) => k.id === key.id) ?? -1;
+        if (!b?.poses || n < 0) return;
+        const next = pullHandle(key, h, toBeat(compiled, beat, d), body);
+        // A contact kept from one pose to the next is one place: it moves in all of them.
+        if (h in next.balls && next.contacts?.includes(h as Ball)) {
+          for (const way of [-1, 1]) for (let j = n + way; b.poses[j]?.contacts?.includes(h as Ball); j += way) b.poses[j] = { ...b.poses[j], balls: { ...b.poses[j].balls, [h]: next.balls[h as Ball] } };
+        }
+        b.poses[n] = next;
+      }),
+    );
+  };
+
   /** Drag a ball: the nearest key pose of the selected beat takes the change. */
   const onBall = (el: AnimElement) => (ball: Ball, e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return;
@@ -335,6 +458,7 @@ function World() {
       return;
     }
     view.set({ ball });
+    if (beat.poses && !beat.free?.balls[ball]) return onHandle(ball, e);
     const now = usePlayer.getState().t;
     const t = now - beat.start;
     const m = moveOf(beat.move);
@@ -418,6 +542,8 @@ function World() {
         if (el.kind === "character") return <BallBody key={el.id} el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} />;
         return dots && !el.attach ? null : <Prop key={el.id} el={el} selected={selected} onSelect={onSelect} onDown={onBase(el)} />;
       })}
+      <PoseHandles onDown={(h, _, e) => onHandle(h, e)} />
+      <Ghost />
       {hasReference(project.id) && view.reference ? <Reference /> : null}
       <Arcs />
       <SunFollows />
@@ -474,6 +600,7 @@ export function Stage3D({ className }: { className?: string }) {
             <World />
           </Canvas>
         ) : null}
+        <PoseBar />
         {orbit ? (
           <button onClick={() => useView.getState().set({ orbit: false })} className="absolute left-3 top-3 rounded-lg bg-white/95 px-3 py-1.5 text-xs font-bold text-foreground shadow-card hover:bg-white">
             Back to the shot camera
@@ -488,6 +615,57 @@ export function Stage3D({ className }: { className?: string }) {
               </g>
             ))}
           </svg>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Switches the pose tool on, and says which part of the body it works on. */
+function PoseBar() {
+  const { compiled, doc, edit } = useEditorApi();
+  const { sel, layer, mode, set } = useView();
+  const playing = usePlayer((s) => s.playing);
+  const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+  const el = doc.elements.find((e) => e.id === beat?.el);
+  if (mode !== "action" || !beat || el?.kind !== "character" || !canPose(beat)) return null;
+  const open = (l: PoseLayer) => {
+    let poses = beat.poses;
+    if (!poses) {
+      // Any other motion is first told again in a few poses.
+      const made = posesFrom(compiled, beat);
+      if (!made) return;
+      poses = made;
+      edit((d) => {
+        const b = d.beats.find((x) => x.id === beat.id);
+        if (b) setPoses(b, made);
+      });
+    }
+    usePlayer.getState().play(false);
+    const now = usePlayer.getState().t - beat.start;
+    const near = poses.reduce((a, k) => (Math.abs(k.t * beat.dur - now) < Math.abs(a.t * beat.dur - now) ? k : a), poses[0]);
+    usePlayer.getState().seek(beat.start + near.t * beat.dur);
+    set({ layer: l, pose: near.id, handle: null, look: "body" });
+  };
+  return (
+    <div className="absolute inset-x-0 bottom-2 flex justify-center">
+      <div role="radiogroup" aria-label="Pose tool" className="flex max-w-[96%] gap-0.5 rounded-xl bg-white/95 p-1 shadow-card">
+        {layer ? null : (
+          <button onClick={() => open("body")} className="h-7 rounded-lg px-3 text-xs font-bold text-foreground hover:bg-black/5">
+            Pose tool
+          </button>
+        )}
+        {layer
+          ? POSE_LAYERS.map((l) => (
+              <button key={l} role="radio" aria-checked={layer === l} onClick={() => open(l)} className={cn("h-7 truncate rounded-lg px-2.5 text-xs font-bold", layer === l && !playing ? "bg-brand-700 text-white" : "text-foreground/80 hover:bg-black/5")}>
+                {POSE_LAYER_LABEL[l]}
+              </button>
+            ))
+          : null}
+        {layer ? (
+          <button onClick={() => set({ layer: null, handle: null })} className="h-7 rounded-lg px-2.5 text-xs font-bold text-foreground/70 hover:bg-black/5">
+            Done
+          </button>
         ) : null}
       </div>
     </div>

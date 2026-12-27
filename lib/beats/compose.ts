@@ -2,7 +2,8 @@
 // Everything is measured by projecting real positions through the shot's camera, never guessed.
 import { clamp } from "@/lib/utils";
 import type { Vec3 } from "@/lib/types";
-import { ballAt, bodyAt, centreAt, rotY, type Compiled } from "./engine";
+import { ballAt, bodyAt, centreAt, rotY, spacingAt, type Compiled } from "./engine";
+import { moveCamera, type Subject } from "./camera-moves";
 import type { AnimDoc, AnimElement, CameraSetup, Composition, Shot, Size } from "./types";
 
 const RAD = Math.PI / 180;
@@ -65,10 +66,29 @@ function frameAt(cam: CameraSetup, aspect: number, p: Vec3, x: number, y: number
 
 const heightOf = (e: AnimElement) => (e.kind === "character" ? e.height : e.size[1]);
 
+/** Who a camera move works around, a little late, as an operator would have it. */
+function subjectAt(c: Compiled, shot: Shot, t: number): Subject | null {
+  const id = shot.on[0] ?? c.doc.elements.find((e) => e.kind === "character")?.id;
+  const el = c.doc.elements.find((e) => e.id === id);
+  if (!el) return null;
+  const late = Math.max(shot.start, t - 0.1);
+  const [b, a] = [bodyAt(c, el.id, late), bodyAt(c, el.id, shot.start)];
+  // Eyes and arms are part of the body: those two ride with it, not behind it.
+  const now = shot.move!.id === "pov" ? bodyAt(c, el.id, t) : b;
+  const centre = centreAt(c, el.id, late);
+  if (!b || !a || !now) return { centre, head: centre, yaw: el.facing, headYaw: el.facing, headPitch: 0, height: el.size[1], first: centreAt(c, el.id, shot.start), firstYaw: el.facing };
+  return { centre, head: now.balls.head.p, yaw: b.yaw, headYaw: now.headYaw, headPitch: now.headPitch, height: el.height, first: centreAt(c, el.id, shot.start), firstYaw: a.yaw };
+}
+
 /** The camera at a moment of its shot, with its move and its ride along with the subject. */
 export function shotCamera(c: Compiled, shot: Shot, t: number): CameraSetup {
   const u = clamp((t - shot.start) / Math.max(0.05, shot.dur), 0, 1);
-  const cam = shot.cameraEnd ? mixCam(shot.camera, shot.cameraEnd, u * u * (3 - 2 * u)) : shot.camera;
+  const s = spacingAt(shot.spacing ?? "ease-in-out", u);
+  if (shot.move) {
+    const on = subjectAt(c, shot, clamp(t, shot.start, shot.start + shot.dur));
+    if (on) return moveCamera(shot.camera, shot.move, s, u * shot.dur, on);
+  }
+  const cam = shot.cameraEnd ? mixCam(shot.camera, shot.cameraEnd, s) : shot.camera;
   if (!shot.follow || !shot.on[0] || !c.tracks.has(shot.on[0])) return cam;
   // It follows a little late, which reads as an operator and not as a rig bolted to the subject.
   const now = centreAt(c, shot.on[0], Math.max(shot.start, Math.min(t, shot.start + shot.dur) - 0.12));

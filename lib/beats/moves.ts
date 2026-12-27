@@ -109,6 +109,18 @@ export const MOVES: Move[] = [
     words: { antic: "A small lift.", action: "Drops into a crouch", settle: "Goes a little too low and comes back.", force: "The knees let go." },
   }),
   move({
+    id: "kneel", label: "Kneel, one knee", group: "Body", verbs: ["kneel", "take a knee", "genuflect", "propose"], impact: 0.35, end: "kneel",
+    keys: [k("antic", 0.7, "stretch", { amount: 0.16 }), k("action", 0.55, "kneel-low"), k("settle", 0.3, "kneel", { amount: 1.05 }), k("settle", 0.65, "kneel", { amount: 0.97 })],
+    dur: 1.5, antic: 0.25, settle: 0.5, spacing: "ease-in",
+    words: { antic: "Rises a little and draws one foot back.", action: "Goes down on one knee", settle: "The knee takes the weight, the chest dips and comes back up.", force: "The back knee meets the ground; the front foot steers." },
+  }),
+  move({
+    id: "kneel-both", label: "Kneel, both knees", group: "Body", verbs: ["drop to the knees", "fall to the knees", "pray", "beg"], impact: 0.6, end: "kneel-both",
+    keys: [k("antic", 0.7, "stretch", { amount: 0.1 }), k("action", 0.6, "kneel-low"), k("settle", 0.3, "kneel-both", { amount: 1.05 }), k("settle", 0.65, "kneel-both", { amount: 0.97 })],
+    dur: 1.6, antic: 0.25, settle: 0.6, spacing: "ease-in",
+    words: { antic: "The breath goes in.", action: "Sinks to both knees", settle: "The hips drop towards the heels, then the back lengthens.", force: "The knees give; the ground stops them." },
+  }),
+  move({
     id: "cheer", label: "Cheer", group: "Body", verbs: ["cheer", "celebrate", "rejoice"], end: "cheer",
     keys: [k("antic", 0.7, "crouch", { amount: 0.8 }), k("action", 0.6, "cheer", { amount: 1.1 }), k("settle", 0.3, "crouch", { amount: 0.25 }), k("settle", 0.6, "cheer", { amount: 1.04 })],
     dur: 1.2, antic: 0.3, settle: 0.5, driver: "chest",
@@ -178,6 +190,12 @@ export const MOVES: Move[] = [
     keys: [k("antic", 0.8, "stretch", { amount: 0.2 }), k("action", 0.3, "droop"), k("action", 0.6, "stand"), k("action", 0.9, "droop", { amount: 0.6 })],
     dur: 0.9, antic: 0.12, settle: 0.25, driver: "head",
     words: { antic: "The chin lifts.", action: "Nods", settle: "Comes to rest.", force: "From the neck." },
+  }),
+  move({
+    id: "listen", label: "Listen", group: "Arms and head", region: "head", verbs: ["listen", "consider", "take in"],
+    keys: [k("antic", 0.8, "stand", { amount: 1 }), k("action", 0.2, "present", { amount: 0.35 }), k("action", 0.55, "present", { amount: 0.42 }), k("action", 0.68, "droop", { amount: 0.35 }), k("action", 0.8, "present", { amount: 0.4 }), k("settle", 0.5, "present", { amount: 0.36 })],
+    dur: 2.4, antic: 0.2, settle: 0.5, driver: "head",
+    words: { antic: "The eyes find the speaker.", action: "Listens, head a little to one side", settle: "One small nod, a beat after the point lands.", force: "The thought moves first, the head after it." },
   }),
   move({
     id: "talk", label: "Speak", group: "Speech", region: "voice", verbs: ["say", "speak", "talk", "tell", "ask", "reply", "shout", "yell", "whisper", "explain", "announce", "mutter", "argue"], keys: [],

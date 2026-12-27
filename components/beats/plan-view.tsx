@@ -148,8 +148,8 @@ export function PlanView() {
             </g>
           );
         })}
-        <circle cx={cam.target[0]} cy={cam.target[2]} r={u * 1.3} fill="#fff" stroke="#1767ea" strokeWidth={u * 0.5} className="cursor-move" onPointerDown={drag((s, dx, dz) => ((s.rule = "free"), (s.cameraEnd = undefined), (s.camera = { ...shot.camera, target: [shot.camera.target[0] + dx, shot.camera.target[1], shot.camera.target[2] + dz] })))} />
-        <g className="cursor-grab" transform={`translate(${cam.pos[0]} ${cam.pos[2]}) rotate(${-dir / RAD})`} onPointerDown={drag((s, dx, dz) => ((s.rule = "free"), (s.cameraEnd = undefined), (s.camera = { ...shot.camera, pos: [shot.camera.pos[0] + dx, shot.camera.pos[1], shot.camera.pos[2] + dz] })), () => set({ sel: { kind: "shot", id: shot.id } }))}>
+        <circle cx={cam.target[0]} cy={cam.target[2]} r={u * 1.3} fill="#fff" stroke="#1767ea" strokeWidth={u * 0.5} className="cursor-move" onPointerDown={drag((s, dx, dz) => ((s.rule = "free"), (s.cameraEnd = undefined), (s.move = undefined), (s.camera = { ...shot.camera, target: [shot.camera.target[0] + dx, shot.camera.target[1], shot.camera.target[2] + dz] })))} />
+        <g className="cursor-grab" transform={`translate(${cam.pos[0]} ${cam.pos[2]}) rotate(${-dir / RAD})`} onPointerDown={drag((s, dx, dz) => ((s.rule = "free"), (s.cameraEnd = undefined), (s.move = undefined), (s.camera = { ...shot.camera, pos: [shot.camera.pos[0] + dx, shot.camera.pos[1], shot.camera.pos[2] + dz] })), () => set({ sel: { kind: "shot", id: shot.id } }))}>
           <rect x={-u * 2} y={-u * 3.2} width={u * 4} height={u * 4.4} rx={u * 0.8} fill="#1767ea" />
           <path d={`M ${-u * 1.2} ${u} L ${-u * 2} ${u * 3} H ${u * 2} L ${u * 1.2} ${u} Z`} fill="#1767ea" />
         </g>

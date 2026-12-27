@@ -4,7 +4,8 @@
 // shot, who has been placed where.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FilmSlate, MagnifyingGlassMinus, MagnifyingGlassPlus, Pause, Play, Plus, Repeat, SkipBack } from "@phosphor-icons/react";
-import { phases } from "@/lib/beats/engine";
+import { phases, poseTimes } from "@/lib/beats/engine";
+import { rephase } from "@/lib/beats/pose-tools";
 import { makeShot } from "@/lib/beats/make";
 import { compose } from "@/lib/beats/compose";
 import { docEnd, type Beat } from "@/lib/beats/types";
@@ -69,7 +70,7 @@ const TICKS = [1 / 24, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300, 600];
 
 export function Timeline() {
   const { doc, edit, live, commit, compiled, aspect } = useEditorApi();
-  const { zoom, sel, set, mode } = useView();
+  const { zoom, sel, set, mode, pose } = useView();
   const scroller = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const [win, setWin] = useState({ left: 0, width: 1000 });
@@ -173,8 +174,8 @@ export function Timeline() {
           const x = d.beats.find((y) => y.id === b.id);
           if (!x) return;
           if (part === "move") x.start = Math.max(0, snap(t - grab, b.id));
-          else if (part === "antic") x.antic.secs = clamp(snapFrame(t - b.start), 0, b.dur - p.settle - 0.05);
-          else if (part === "settle") x.settle.secs = clamp(snapFrame(b.start + b.dur - t), 0, b.dur - p.antic - 0.05);
+          else if (part === "antic") Object.assign(x, structuredClone(b)), rephase(x, clamp(snapFrame(t - b.start), 0, b.dur - p.settle - 0.05), p.settle);
+          else if (part === "settle") Object.assign(x, structuredClone(b)), rephase(x, p.antic, clamp(snapFrame(b.start + b.dur - t), 0, b.dur - p.antic - 0.05));
           else {
             // Stretching keeps the shape of the beat: its phases stretch with it.
             const s = part === "start" ? Math.min(snap(t, b.id), b.start + b.dur - 0.1) : b.start;
@@ -183,8 +184,29 @@ export function Timeline() {
             Object.assign(x, { start: Math.max(0, s), dur });
             x.antic.secs = p.antic * k;
             x.settle.secs = p.settle * k;
+            x.poses?.forEach((q, i) => (q.hold = b.poses![i].hold * k));
           }
         }),
+      (moved) => moved && commit(),
+    );
+  };
+  /** A key pose slides between its neighbours; the drawing stays the same. */
+  const dragPose = (b: Beat, i: number) => (e: React.PointerEvent) => {
+    const k = b.poses![i];
+    usePlayer.getState().play(false);
+    usePlayer.getState().seek(b.start + poseTimes(b)[i].t);
+    set({ pose: k.id });
+    const [low, high] = [(b.poses![i - 1]?.t ?? 0) + 0.04 / b.dur, (b.poses![i + 1]?.t ?? 1 + 0.04 / b.dur) - 0.04 / b.dur];
+    track(
+      e,
+      (t) => {
+        const u = clamp((snapFrame(t) - b.start) / b.dur, low, Math.max(low, high));
+        live((d) => {
+          const x = d.beats.find((y) => y.id === b.id)?.poses?.[i];
+          if (x) x.t = u;
+        });
+        usePlayer.getState().seek(b.start + u * b.dur);
+      },
       (moved) => moved && commit(),
     );
   };
@@ -337,7 +359,12 @@ export function Timeline() {
                                   <Divider at={(p.antic + p.action) * zoom} label="Start of the settle" onDown={dragBeat(b, "settle")} />
                                 </>
                               ) : null}
-                              {(compiled.keys.get(b.id) ?? []).map((k) => (
+                              {b.poses?.map((k, i) => (
+                                <button key={k.id} aria-label={`Key pose ${i + 1}: ${k.name}`} title={k.name} onPointerDown={dragPose(b, i)} className="absolute bottom-0 grid h-4 w-4 -translate-x-1/2 cursor-ew-resize touch-none place-items-center" style={{ left: clamp(poseTimes(b)[i].t * zoom, 6, w - 6) }}>
+                                  <span className={cn("size-2.5 rotate-45 border border-black/40", pose === k.id ? "bg-[#ffe66b]" : "bg-white")} />
+                                </button>
+                              ))}
+                              {(b.poses ? [] : (compiled.keys.get(b.id) ?? [])).map((k) => (
                                 <span key={k.name} className={cn("pointer-events-none absolute bottom-0.5 size-1.5 -translate-x-1/2 rotate-45", b.edits?.[k.name] ? "bg-[#ffe66b]" : "bg-white")} style={{ left: k.t * zoom }} />
                               ))}
                             </>

@@ -2,11 +2,13 @@
 // beat (pose, timing, path, spacing, weight, secondary, intent) without touching the others.
 import { clamp } from "@/lib/utils";
 import type { Project, Vec3 } from "@/lib/types";
-import { TEMPO } from "./engine";
+import { actSit } from "./acting";
+import { compile, TEMPO } from "./engine";
+import { rephase } from "./pose-tools";
 import { makeBeat, makeElement, makeShot, ELEMENT_COLORS } from "./make";
 import { MOVES, moveOf } from "./moves";
 import { END_POSES, isPose } from "./poses";
-import { LAYERS, type AnimDoc, type AnimElement, type ArcKey, type Ball, type Beat, type FreeMotion, type Intent, type Layer, type Spacing } from "./types";
+import { LAYERS, type AnimDoc, type AnimElement, type ArcKey, type Ball, type Beat, type FreeMotion, type Aim, type Intent, type Layer, type Spacing } from "./types";
 
 const SPEED = { walk: 1.4, run: 5, sneak: 0.6 } as const;
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -59,11 +61,24 @@ export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, t
   const b = structuredClone(beat);
   const m = moveOf(b.move);
   const pick = <T,>(list: readonly T[]) => list[take % list.length];
+  if (layer === "timing" && b.poses) {
+    // Whole beat quicker or slower, and another balance between getting ready and coming to rest.
+    const [k, a, z] = pick([[0.8, 1, 1], [1.25, 1.3, 1], [1, 1.4, 0.8], [1, 0.7, 1.25]] as const);
+    const dur = round(b.dur * k);
+    Object.assign(b, { dur, antic: { ...b.antic, secs: b.antic.secs * k }, settle: { ...b.settle, secs: b.settle.secs * k } });
+    for (const p of b.poses) p.hold *= k;
+    rephase(b, round(b.antic.secs * a), round(b.settle.secs * z));
+    return b;
+  }
   if (layer === "timing") Object.assign(b, timing(b, el, pick([1, 0.78, 1.3])));
   if (layer === "path" && m.path !== "none") {
     const k = pick([1, 1.35, 0.7]);
     b.path = { ...b.path, shape: m.path, height: round((m.height || b.path.height) * k), bend: m.path === "straight" && take % 3 === 1 ? round(Math.hypot(b.path.to[0], b.path.to[2]) * 0.25) : 0 };
     if (b.path.bend) b.path.shape = "curve";
+  }
+  if (layer === "spacing" && b.poses) {
+    b.poses = easeByRole(b, take);
+    return b;
   }
   if (layer === "spacing") b.spacing = m.airborne ? "constant" : pick([...new Set([m.spacing, ...(FITTING[b.intent] ?? ["ease-in-out", "ease-out", "snap-hold"])])] as Spacing[]);
   if (layer === "weight") {
@@ -81,12 +96,62 @@ export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, t
     else b.arc = pick([0.6, 1, 0.3]);
   }
   if (layer === "intent") b.intent = pick((["confident", "playful", "panicked", "tired", "angry", "sneaky", "sad"] as Intent[]).filter((i) => i !== beat.intent));
+  if (layer === "pose" && b.poses) {
+    // The same poses pushed further, or played down: every pose moves away from the one before it.
+    const k = pick([1.18, 0.85, 1.35]);
+    b.poses = b.poses.map((p) => ({ ...p, stretch: clamp((p.stretch ?? 0) * k * (k > 1 ? 1.2 : 1), -1, 1), shoulders: p.shoulders && { L: p.shoulders.L.map((v) => clamp(v * k * 1.2, -0.06, 0.09)) as [number, number], R: p.shoulders.R.map((v) => clamp(v * k * 1.2, -0.06, 0.09)) as [number, number] }, balls: pushPose(p.balls, p.contacts ?? [], k) }));
+    return b;
+  }
   if (layer === "pose") {
     b.edits = undefined;
     const fits = [m.end ?? "stand", ...(m.airborne || m.gait ? ["crouch", "hands-on-hips", "present"] : m.id === "sit" ? ["sit"] : ["hands-on-hips", "present", "stand"])].filter((x, i, a) => a.indexOf(x) === i);
     b.settle.pose = pick(fits);
   }
   return b;
+}
+
+/** Lean, tilt and reach made larger or smaller, around the hips. */
+function pushPose(balls: Record<Ball, Vec3>, still: Ball[], k: number): Record<Ball, Vec3> {
+  const out = { ...balls };
+  const up = (from: Ball, to: Ball): Vec3 => {
+    const d = balls[to].map((v, i) => v - balls[from][i]) as Vec3;
+    const l = Math.hypot(...d) || 1;
+    const e: Vec3 = [d[0] * k, d[1], d[2] * k];
+    const m = Math.hypot(...e) || 1;
+    return e.map((v) => (v / m) * l) as Vec3;
+  };
+  out.chest = balls.hips.map((v, i) => round3(v + up("hips", "chest")[i])) as Vec3;
+  out.head = out.chest.map((v, i) => round3(v + up("chest", "head")[i])) as Vec3;
+  for (const h of ["handL", "handR"] as const) if (!still.includes(h)) out[h] = out.chest.map((v, i) => round3(v + (balls[h][i] - balls.chest[i]) * (1 + (k - 1) * 0.5))) as Vec3;
+  return out;
+}
+
+/** Easing for each pose from what the leading ball does there: falls and pushes speed up, arrivals slow down, a wind-up does both. */
+export function easeByRole(b: Beat, take = 0): NonNullable<Beat["poses"]> {
+  const poses = b.poses ?? [];
+  const antic = b.antic.secs / b.dur;
+  return poses.map((p, i) => {
+    const before = poses[i - 1]?.balls;
+    const next = poses[i + 1];
+    const drop = before ? before[b.driver][1] - p.balls[b.driver][1] : 0;
+    const lands = (p.contacts ?? []).some((x) => !poses[i - 1]?.contacts?.includes(x));
+    const base: Spacing = p.t <= antic + 0.02 ? "ease-in-out" : (lands || drop > 0.05) && next && (next.stretch ?? 0) < (p.stretch ?? 0) + 0.01 ? "ease-in" : poses[i - 1]?.ease === "ease-in" ? "ease-out" : i === poses.length - 1 ? "ease-out" : "ease-in-out";
+    const ease: Spacing = take % 3 === 1 && base === "ease-in-out" && p.t > antic ? "snap-hold" : take % 3 === 2 && base === "ease-out" ? "ease-in-out" : base;
+    return { ...p, ease };
+  });
+}
+
+/** Plain readings turned into acting where the app knows how: sitting takes the character's manner and the seat that is there. */
+export function actOut(doc: AnimDoc, beats: Beat[]): Beat[] {
+  const out: Beat[] = [];
+  for (const b of beats) {
+    const last = out.filter((x) => x.el === b.el).at(-1);
+    // A performance is as long as it is: what follows on waits for it.
+    const start = last?.poses && b.start < last.start + last.dur && moveOf(b.move).region === "body" ? last.start + last.dur : b.start;
+    const placed = { ...b, start };
+    out.push(b.move === "sit" ? actSit(compile({ ...doc, beats: [...doc.beats, ...out] }), placed) : placed);
+  }
+  return out;
 }
 
 /** Suggest every layer that is not locked. A layer that depends on others is worked out after them. */
@@ -99,11 +164,14 @@ export function suggestAll(beat: Beat, el: AnimElement | undefined, take = 0): B
 export function keepLocked(old: Beat, next: Beat): Beat {
   const out = { ...next, id: old.id, el: old.el, locks: old.locks };
   for (const l of old.locks ?? []) {
-    if (l === "pose") Object.assign(out, { move: old.move, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
+    if (l === "pose") Object.assign(out, { move: old.move, poses: old.poses, drawnFor: old.drawnFor, physics: old.physics, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
     if (l === "timing") Object.assign(out, { start: old.start, dur: old.dur, antic: { ...out.antic, secs: old.antic.secs }, settle: { ...out.settle, secs: old.settle.secs } });
     if (l === "path") Object.assign(out, { path: old.path, turn: old.turn });
-    if (l === "arcs") Object.assign(out, old.free ? { free: old.free, arc: old.arc } : { arc: old.arc });
-    if (l === "spacing") out.spacing = old.spacing;
+    if (l === "arcs") Object.assign(out, old.free ? { ...(old.poses ? {} : { free: old.free }), arc: old.arc } : { arc: old.arc });
+    if (l === "spacing") {
+      out.spacing = old.spacing;
+      if (old.poses && out.poses?.length === old.poses.length) out.poses = out.poses.map((p, i) => ({ ...p, ease: old.poses![i].ease }));
+    }
     if (l === "weight") Object.assign(out, { weight: old.weight, driver: old.driver, force: old.force });
     if (l === "secondary") out.secondary = old.secondary;
     if (l === "intent") Object.assign(out, { intent: old.intent, feeling: old.feeling });
@@ -145,6 +213,16 @@ const number = (text: string, re: RegExp) => {
   return m ? Number(m[1]) : undefined;
 };
 
+const AIM_WORDS: [Aim, RegExp][] = [
+  ["confide", /whisper|confid|secret|lean(?:s|ing)? in/],
+  ["admit", /admit|confess|apologi|sorry|ashamed/],
+  ["refuse", /refus|declin|den(?:y|ies)|won't|reject/],
+  ["tease", /teas|joke|flirt|mock|sly/],
+  ["persuade", /persuad|convinc|plead|beg|sell|insist/],
+  ["explain", /explain|describ|teach|show/],
+];
+const aimOf = (c: string) => AIM_WORDS.find(([, re]) => re.test(c))?.[0];
+
 /**
  * Read beats out of plain words. Clauses follow each other; "while", "as" and "meanwhile" overlap the one
  * before. A name of an element moves that element; otherwise the last one carries on.
@@ -179,8 +257,14 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     if (named) who = named.id;
     const actor = doc.elements.find((e) => e.id === who);
     const verb = readVerb(c, actor?.kind === "prop");
-    const id = said && actor?.kind === "character" && (!verb || moveOf(verb).region === "voice") ? "talk" : verb;
+    const both = verb === "kneel" && /\bknees\b/.test(c) ? "kneel-both" : verb;
+    const id = said && actor?.kind === "character" && (!verb || moveOf(verb).region === "voice") ? "talk" : both;
     const lands = c.match(/\b(?:lands?|ends?|finish(?:es)?|settles?)\b.*?\b(crouch|stand|sit|kneel|cheer|droop|lie|pose|proud)/)?.[1];
+    if (!id && !lands && !said && last && !named) {
+      // "Sits, exhausted": it says how the beat before is done.
+      last.text += `, ${raw}`;
+      last.intent = INTENT_WORDS.find(([, re]) => re.test(c))?.[0] ?? last.intent;
+    }
     if (!id || (lands && last?.el === who && /^(?:and\s+)?(?:lands?|ends?|finish|settles?)/.test(c))) {
       // "…lands in a crouch" finishes the beat before.
       if (last && lands) {
@@ -214,7 +298,7 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     Object.assign(b, timing(b, actor));
     if (said || id === "talk") {
       const line = said ?? "";
-      b.speech = { line, energy: /shout|yell|scream|roar/.test(c) ? 1 : /whisper|mutter|mumble|quiet/.test(c) ? 0.15 : 0.5 };
+      b.speech = { line, energy: /shout|yell|scream|roar/.test(c) ? 1 : /whisper|mutter|mumble|quiet/.test(c) ? 0.15 : 0.5, ...(aimOf(c) ? { aim: aimOf(c) } : {}) };
       if (id === "talk" && line) b.dur = round(sayFor(line) + b.antic.secs + b.settle.secs);
     }
     fit(b, c);

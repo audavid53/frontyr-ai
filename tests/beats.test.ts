@@ -3,6 +3,7 @@ import { mapBeats, type BeatsAI } from "@/lib/beats/ai";
 import { compose, project, review } from "@/lib/beats/compose";
 import { keepLocked, layOutScript, readBeats, suggest } from "@/lib/beats/direct";
 import { bow } from "@/lib/beats/arcs";
+import { tick } from "@/lib/beats/clock";
 import { critique } from "@/lib/beats/critique";
 import { ballAt, bodyAt, compile, dist, faceAt, freeFrom, pathAt, phases, propAt, setFree, spacingAt } from "@/lib/beats/engine";
 import { coverBeats, drawnAt, makeBeat, makeElement, makeShot } from "@/lib/beats/make";
@@ -125,7 +126,7 @@ describe("directing", () => {
     expect(d.shots[0].dur).toBeGreaterThan(5 + d.beats[0].dur);
   });
   it("drops what the AI cannot name and clamps the rest", () => {
-    const one: BeatsAI["beats"][number] = { element: "a", move: "jump", label: "Jumps", start: -4, anticipationSeconds: 0.3, actionSeconds: 9999, settleSeconds: 0.2, anticipation: "", action: "", settle: "", endPose: "nonsense", path: { shape: "arc", to: { x: 1e9, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 7, driver: "hips", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, free: null, arc: 0.6, speech: null, eyes: null, mouth: null };
+    const one: BeatsAI["beats"][number] = { element: "a", move: "jump", label: "Jumps", start: -4, anticipationSeconds: 0.3, actionSeconds: 9999, settleSeconds: 0.2, anticipation: "", action: "", settle: "", endPose: "nonsense", path: { shape: "arc", to: { x: 1e9, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 7, driver: "hips", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, poses: null, reading: "", arc: 0.6, speech: null, eyes: null, mouth: null };
     const out = mapBeats({ beats: [one, { ...one, element: "nobody" }, { ...one, move: "teleport" }] }, cast.elements, "x");
     expect(out).toHaveLength(1);
     expect(out[0].start).toBe(0);
@@ -221,12 +222,17 @@ describe("free motion", () => {
     }
   });
   it("keeps the AI's numbers inside a body's limits", () => {
-    const one: BeatsAI["beats"][number] = { element: "a", move: "free", label: "Reaches", start: 0, anticipationSeconds: 0.2, actionSeconds: 1, settleSeconds: 0.3, anticipation: "", action: "", settle: "", endPose: null, path: { shape: "arc", to: { x: 3, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 0.5, driver: "chest", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, arc: 0.6, speech: { line: "Hello there", energy: 4 }, eyes: "happy", mouth: null, free: { balls: [{ ball: "footL", keys: [{ t: 2, x: 0.1, y: -5, z: 0 }, { t: 0.2, x: 900, y: 0.03, z: 0 }] }], look: [{ t: 0.5, yaw: 400, pitch: 0 }] } };
+    const at = (x: number, y: number, z: number) => ({ x, y, z });
+    const flat = { up: 0, forward: 0 };
+    const pose = { name: "Reaches", at: 0.8, ease: "ease-out" as const, hold: 0.2, hips: at(0, 0.47, 0), chest: at(0, 0.68, 0), head: at(0, 0.89, 0), handL: at(0.2, 0.44, 0), handR: at(-0.3, 0.7, 0.2), footL: at(0.1, 0.03, 0), footR: at(-0.1, -5, 0), contacts: ["footL" as const], shoulderL: { up: 4, forward: 0 }, shoulderR: flat, stretch: 9, turn: 0, twist: 0, look: { yaw: 400, pitch: 0 }, elbowL: at(0, 0, -3), elbowR: null, kneeL: null, kneeR: null };
+    const one: BeatsAI["beats"][number] = { element: "a", move: "poses", label: "Reaches", start: 0, anticipationSeconds: 0.2, actionSeconds: 1, settleSeconds: 0.3, anticipation: "", action: "", settle: "", endPose: null, path: { shape: "arc", to: { x: 3, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 0.5, driver: "chest", force: "", secondaryAmount: 1, secondary: "", intent: "neutral", feeling: 1, turn: null, catchBy: null, arc: 0.6, reading: "She wants the jar.", speech: { line: "Hello there", energy: 4, aim: "tease" }, eyes: "happy", mouth: null, poses: [pose, { ...pose, at: 0.1 }] };
     const [b] = mapBeats({ beats: [one] }, [{ id: "a", kind: "character" }], "x");
-    expect(b.free!.balls.footL!.map((k) => k.t)).toEqual([0.2, 1]);
-    expect(b.free!.balls.footL![1].p[1]).toBe(0);
-    expect(b.free!.look![0].yaw).toBe(110);
-    expect([b.path.shape, b.speech!.energy, b.face!.eyes]).toEqual(["none", 1, "happy"]);
+    expect(b.poses!.map((k) => k.t < 0.7)).toEqual([true, true]);
+    expect(b.poses![0].t).toBeLessThan(b.poses![1].t);
+    const k = b.poses![1];
+    expect([k.stretch, k.shoulders!.L[0], k.balls.footR[1] >= 0, Math.abs(k.look![0]) <= 120]).toEqual([1, 0.09, true, true]);
+    expect(k.bends!.elbowL).toEqual([0, 0, -1]);
+    expect([b.path.shape, b.speech!.energy, b.speech!.aim, b.face!.eyes, b.reading]).toEqual(["none", 1, "tease", "happy", "She wants the jar."]);
   });
   it("bends a straight line and leaves its ends alone", () => {
     const at = bow([0, 1], [[0, 0, 0], [1, 0, 0]], null, 1);
@@ -280,5 +286,25 @@ describe("what the AI is told about the scene", () => {
     const words = sceneWords(compile(d), "a", 0, 16 / 9);
     expect(words).toContain("- Table");
     expect(words).toContain("handR");
+  });
+});
+
+describe("play", () => {
+  const beat = { start: 2, dur: 1 };
+  it("loops just the selected beat, from wherever the playhead was", () => {
+    expect(tick(0, 0.1, 9, true, true, beat)).toBe(2);
+    expect(tick(6, 0.1, 9, true, true, beat)).toBe(2);
+    expect(tick(2.5, 0.1, 9, true, false, beat)).toBeCloseTo(2.6);
+    expect(tick(2.95, 0.1, 9, true, false, beat)).toBe(2);
+  });
+  it("plays the beat once when looping is off, and again on the next press", () => {
+    expect(tick(2.95, 0.1, 9, false, false, beat)).toBeNull();
+    expect(tick(2.95, 0.1, 9, false, true, beat)).toBe(2);
+  });
+  it("plays everything when no beat is selected", () => {
+    expect(tick(2.95, 0.1, 9, true, false)).toBeCloseTo(3.05);
+    expect(tick(8.95, 0.1, 9, true, false)).toBe(0);
+    expect(tick(8.95, 0.1, 9, false, false)).toBeNull();
+    expect(tick(0, 0.1, 0, true, true)).toBeNull();
   });
 });
