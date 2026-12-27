@@ -3,8 +3,9 @@
 // motion, and gets one chance to correct what the motion check found. Without a key, or when the call fails,
 // the built-in reader writes the beats. Either way they land on the timeline as ordinary, editable beats.
 import { api } from "@/lib/api";
-import { critique } from "@/lib/beats/critique";
-import { keepLocked, readBeats } from "@/lib/beats/direct";
+import { critique, tidy } from "@/lib/beats/critique";
+import { closest, referenceWords } from "@/lib/beats/library";
+import { actOut, keepLocked, readBeats } from "@/lib/beats/direct";
 import { compile } from "@/lib/beats/engine";
 import { sceneWords } from "@/lib/beats/scene-words";
 import type { AnimDoc, Beat } from "@/lib/beats/types";
@@ -72,7 +73,7 @@ const notesOn = (doc: AnimDoc, beats: Beat[], aspect: number) => {
   return beats.flatMap((b) => critique(c, b, aspect).map((n) => `${b.label}, second ${n.t.toFixed(2)}: ${n.text}`)).slice(0, 24);
 };
 /** The motion as the AI wrote it, without the parts it has no use for. */
-const asWritten = (beats: Beat[]) => JSON.stringify(beats.map(({ el, label, start, dur, antic, settle, move, free, path, turn, speech, intent, face, weight, spacing, arc }) => ({ el, label, start, dur, antic: antic.secs, settle: settle.secs, move, free, path: free ? undefined : path, turn, speech, intent, face, weight, spacing: free ? undefined : spacing, arc: free ? undefined : arc })));
+const asWritten = (beats: Beat[]) => JSON.stringify(beats.map(({ el, label, start, dur, antic, settle, move, poses, path, turn, speech, intent, face, weight, spacing, arc, secondary, reading }) => ({ el, label, start, dur, antic: antic.secs, settle: settle.secs, move, reading, poses: poses?.map((p) => ({ ...p, id: undefined, at: Math.round(p.t * dur * 100) / 100, t: undefined })), path: poses ? undefined : path, turn, speech, intent, face, weight, spacing: poses ? undefined : spacing, arc, secondaryAmount: secondary.amount })));
 
 export async function writeBeats(doc: AnimDoc, text: string, who: string, start: number, on: Stage, rewrite?: Beat): Promise<Written> {
   const name = (id: string) => doc.elements.find((e) => e.id === id)?.name ?? id;
@@ -85,22 +86,29 @@ export async function writeBeats(doc: AnimDoc, text: string, who: string, start:
       start,
       style: doc.style,
       who,
-      elements: doc.elements.filter((e) => e.shape !== "tree" || e.kind === "character").slice(0, 60).map((e) => ({ id: e.id, kind: e.kind, name: e.name.slice(0, 80), height: e.kind === "character" ? e.height : e.size[1], build: e.build, at: e.pos, facing: e.facing })),
+      elements: doc.elements.filter((e) => e.shape !== "tree" || e.kind === "character").slice(0, 60).map((e) => ({ id: e.id, kind: e.kind, name: e.name.slice(0, 80), height: e.kind === "character" ? e.height : e.size[1], build: e.build, ...(e.manner ? { manner: e.manner } : {}), at: e.pos, facing: e.facing })),
       scene: sceneWords(compile(base), who, start, on.aspect, on.env).slice(0, 16_000),
+      references: closest(`${text} ${doc.elements.find((e) => e.id === who)?.manner ?? ""}`, doc.references).map(referenceWords).join("\n").slice(0, 4000),
       around: near.map((b) => beatWords(b, name(b.el))).join("\n").slice(0, 12_000),
       ...(rewrite ? { rewrite: beatWords(rewrite, name(rewrite.el)).slice(0, 4000) } : {}),
     };
     on.step?.("Studying the scene");
     const view = await photograph([start]);
-    on.step?.("Drawing the motion");
+    on.step?.("Drawing the poses");
     const r = await api<{ offline: boolean; data: Beat[] }>("/api/ai/beats", { ...ask, pictures: view ? [view] : [] });
     if (!r.offline && r.data.length) {
-      const first = r.data;
+      // Simple faults are put right here: contacts, floor, reach, arcs, lag. Only what is left goes back to the AI.
+      const fix = (beats: Beat[]) => {
+        const c = compile(withBeats(base, beats));
+        return beats.map((b) => tidy(b, critique(c, b, on.aspect)));
+      };
+      const found = notesOn(withBeats(base, r.data), r.data, on.aspect).length;
+      const first = found ? fix(r.data) : r.data;
       const notes = notesOn(withBeats(base, first), first, on.aspect);
-      if (!notes.length) return { beats: first, offline: false, found: 0, left: 0 };
-      // One correction, with its own frames in front of it. The better of the two is kept.
+      if (notes.length < 2) return { beats: first, offline: false, found, left: notes.length };
+      // One redraw, with its own frames in front of it. The better of the two is kept.
       try {
-        on.step?.("Correcting the arcs");
+        on.step?.("Redrawing the poses");
         const from = Math.min(...first.map((b) => b.start));
         const to = Math.max(...first.map((b) => b.start + b.dur));
         on.show?.(withBeats(base, first.map((b, i) => (rewrite && !i ? { ...b, id: rewrite.id } : b))));
@@ -108,20 +116,21 @@ export async function writeBeats(doc: AnimDoc, text: string, who: string, start:
         const sheet = await photograph(Array.from({ length: 9 }, (_, i) => from + ((to - from) * i) / 8));
         on.show?.(null);
         const again = await api<{ offline: boolean; data: Beat[] }>("/api/ai/beats", { ...ask, pictures: sheet ? [sheet] : [], fix: { beats: asWritten(first).slice(0, 120_000), notes: notes.map((n) => n.slice(0, 300)) } });
-        const left = again.data.length ? notesOn(withBeats(base, again.data), again.data, on.aspect).length : Infinity;
-        if (again.data.length && left < notes.length) return { beats: again.data, offline: false, found: notes.length, left };
+        const second = again.data.length ? fix(again.data) : [];
+        const left = second.length ? notesOn(withBeats(base, second), second, on.aspect).length : Infinity;
+        if (left < notes.length) return { beats: second, offline: false, found, left };
       } catch {
         // The first pass stands.
       } finally {
         on.show?.(null);
       }
-      return { beats: first, offline: false, found: notes.length, left: notes.length };
+      return { beats: first, offline: false, found, left: notes.length };
     }
     if (!r.offline) problem = "The AI found no action it could place";
   } catch (e) {
     problem = e instanceof Error ? e.message : "The AI did not answer";
   }
-  return { beats: readBeats(text, doc, who, start), offline: true, problem };
+  return { beats: actOut(base, readBeats(text, doc, who, start)), offline: true, problem };
 }
 
 /** One beat written again from its words. Locked layers stay exactly as they are. */
@@ -129,8 +138,24 @@ export async function rewriteBeat(doc: AnimDoc, b: Beat, text: string, on: Stage
   const { beats, ...rest } = await writeBeats(doc, text, b.el, b.start, on, b);
   const next = beats.find((x) => x.el === b.el);
   // The words may not say how it ends: the same move then keeps the ending it had.
-  if (next && !next.free && next.move === b.move && !next.settle.pose) next.settle = { ...next.settle, pose: b.settle.pose };
+  if (next && !next.poses && next.move === b.move && !next.settle.pose) next.settle = { ...next.settle, pose: b.settle.pose };
   // A line someone typed is never lost to a rewrite.
   if (next && !next.speech?.line && b.speech?.line) next.speech = b.speech;
   return { ...rest, beat: next ? keepLocked(b, { ...next, text, start: b.start, catchBy: next.catchBy ?? b.catchBy }) : null };
+}
+
+/** One pose of a beat drawn again from words. The others, and all the timing, stay as they are. */
+export async function redrawPose(doc: AnimDoc, b: Beat, poseId: string, words: string, on: Stage): Promise<{ beat: Beat | null; problem?: string }> {
+  const i = b.poses?.findIndex((p) => p.id === poseId) ?? -1;
+  if (i < 0) return { beat: null };
+  const old = b.poses![i];
+  const at = Math.round(old.t * b.dur * 100) / 100;
+  const { beats, offline, problem } = await writeBeats(doc, `Draw this beat again with every pose exactly as it is, except pose ${i + 1} ("${old.name}", at ${at} s). ${words.trim() ? `Change that pose like this: ${words.trim()}` : "Give that pose a stronger, clearer drawing that still leads into the next one."}\n\nThe beat now: ${asWritten([b])}`.slice(0, 3900), b.el, b.start, on, b);
+  if (offline) return { beat: null, problem: problem ?? "Redrawing one pose needs an OpenAI key" };
+  const next = beats.find((x) => x.el === b.el)?.poses;
+  if (!next?.length) return { beat: null, problem: "The AI did not draw that pose" };
+  // The drawing nearest in time takes the old one's place, and its timing.
+  const best = next.length === b.poses!.length ? next[i] : next.reduce((a, p) => (Math.abs(p.t - old.t) < Math.abs(a.t - old.t) ? p : a));
+  const poses = b.poses!.map((p, n) => (n === i ? { ...best, id: old.id, t: old.t, ease: old.ease, hold: old.hold } : p));
+  return { beat: { ...b, poses } };
 }

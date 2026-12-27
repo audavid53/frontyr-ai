@@ -1,6 +1,7 @@
 // The document in words: what a video model is told about each shot, so the decisions made on the timeline
 // are not left for it to guess.
 import type { Project } from "@/lib/types";
+import { CAMERA_MOVE_INFO } from "./camera-moves";
 import { COMPOSITION_INFO, SIZE_INFO } from "./compose";
 import { phases } from "./engine";
 import { moveOf } from "./moves";
@@ -28,10 +29,10 @@ export function beatWords(b: Beat, name: string, zero = 0): string {
   return (
     `${t(0)}–${t(p.dur)} s, ${name}: ` +
     (p.antic > 0.05 ? `Wind-up (until ${t(p.antic)} s): ${sentence(b.antic.text)}` : "") +
-    `${sentence(b.action || b.label)}${pathWords(b)}` +
+    `${sentence(b.reading ?? "")}${sentence(b.action || b.label)}${pathWords(b)}` +
     (said ? `Says: “${said}” (${b.speech!.energy > 0.7 ? "loud" : b.speech!.energy < 0.3 ? "quiet" : "speaking"}). ` : "") +
     (p.settle > 0.05 ? `Settle (from ${t(p.antic + p.action)} s): ${sentence(b.settle.text)}` : "") +
-    `Pace: ${SPACING_LABEL[b.spacing].toLowerCase()}. ` +
+    (b.poses ? `Key poses: ${b.poses.map((k) => `${t(k.t * p.dur)} s ${k.name.toLowerCase()}${(k.stretch ?? 0) < -0.35 ? " (squashed)" : (k.stretch ?? 0) > 0.35 ? " (stretched)" : ""}, ${SPACING_LABEL[k.ease].toLowerCase()}`).join("; ")}. ` : `Pace: ${SPACING_LABEL[b.spacing].toLowerCase()}. `) +
     `Weight: ${b.weight > 0.66 ? "heavy" : b.weight < 0.34 ? "light" : "medium"}${thing ? "" : `, led by the ${BALL_LABEL[b.driver].toLowerCase()}`}. ${sentence(b.force)}` +
     (!thing && b.secondary.amount > 0.05 ? sentence(b.secondary.text) : "") +
     (!thing && b.intent !== "neutral" ? `Feeling: ${b.intent}.` : "")
@@ -53,7 +54,7 @@ export function shotPrompt(p: Pick<Project, "style" | "characters" | "environmen
     p.style.prompt ? `STYLE: ${p.style.prompt}` : "",
     env ? `PLACE: ${env.prompt || env.description}` : "",
     people.length ? `CAST: ${people.join("; ")}` : "",
-    `SHOT: ${s1(shot.dur)} seconds. ${SIZE_INFO[shot.size].label}, ${COMPOSITION_INFO[shot.rule].label.toLowerCase()}${shot.on[0] ? ` on ${names.get(shot.on[0]) ?? "the subject"}` : ""}. ${shot.follow > 0.05 ? "The camera travels with the subject, slightly late." : shot.cameraEnd ? "The camera moves slowly from its first framing to its last." : "The camera is still."}`,
+    `SHOT: ${s1(shot.dur)} seconds. ${SIZE_INFO[shot.size].label}, ${COMPOSITION_INFO[shot.rule].label.toLowerCase()}${shot.on[0] ? ` on ${names.get(shot.on[0]) ?? "the subject"}` : ""}. ${shot.move ? `${CAMERA_MOVE_INFO[shot.move.id].words}${shot.move.reverse ? ", played backwards from its end" : ""}, ${SPACING_LABEL[shot.spacing ?? "ease-in-out"].toLowerCase()}.` : shot.follow > 0.05 ? "The camera travels with the subject, slightly late." : shot.cameraEnd ? "The camera moves slowly from its first framing to its last." : "The camera is still."}`,
     beats.length ? `ACTION, second by second:\n${beats.map((b) => `- ${beatWords(b, names.get(b.el) ?? "Subject", shot.start)}`).join("\n")}` : "",
     "Follow the block-out for position, timing and pose. Head and hands travel in arcs, never straight lines. Each body part has its own arc; nothing starts or stops together. Heads stretch and squash slightly with the words.",
   ].filter(Boolean).join("\n\n");

@@ -2,7 +2,7 @@
 // is given these notes and corrects its own work; the same notes are shown beside the beat.
 import type { Vec3 } from "@/lib/types";
 import { project, shotCamera } from "./compose";
-import { ballAt, centreAt, dist, phases, type Compiled } from "./engine";
+import { ballAt, bodyAt, centreAt, dist, limbs, phases, type Compiled } from "./engine";
 import { shotAt } from "./make";
 import { moveOf } from "./moves";
 import { BALL_LABEL, BALLS, type Ball, type Beat } from "./types";
@@ -42,7 +42,7 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   const all = Object.fromEntries(BALLS.map((x) => [x, Array.from({ length: n + 1 }, (_, i) => ballAt(c, el.id, x, at(i)))])) as Record<Ball, Vec3[]>;
   const notes: MotionNote[] = [];
   const name = (x: Ball) => BALL_LABEL[x].toLowerCase();
-  const authored = !!b.free || !m.gait;
+  const authored = !!b.free || !!b.poses || !m.gait;
 
   // Arcs: each swing between two slow moments, seen from the ball it hangs on.
   const swings = (x: Ball, on: Ball) => {
@@ -59,7 +59,7 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
     }
     return out;
   };
-  if (authored && b.spacing !== "snap-hold" && !m.airborne) {
+  if (authored && (b.poses || b.spacing !== "snap-hold") && !m.airborne) {
     for (const [x, on] of [["handL", "chest"], ["handR", "chest"], ["head", "hips"]] as const)
       for (const s of swings(x, on)) {
         const k = bend(s.ps);
@@ -104,6 +104,21 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
     const d = dist(all.hips[i], all.chest[i]) / H;
     return d > 0.37 ? "Hips and chest are pulled too far apart." : d < 0.08 ? "Hips and chest are crushed together." : null;
   });
+  // A foot behind low hips is a kneel: its knee has to be on something.
+  once((i) => {
+    if (m.gait || m.airborne) return null;
+    const s = bodyAt(c, el.id, at(i));
+    if (!s || dist(all.hips[Math.min(n, i + 4)], all.hips[Math.max(0, i - 4)]) > 0.008 * H) return null;
+    const l = limbs(s);
+    const [sin, cos] = [Math.sin((s.yaw * Math.PI) / 180), Math.cos((s.yaw * Math.PI) / 180)];
+    const side = (["L", "R"] as const).find((k) => {
+      const f = sub(all[`foot${k}`][i], all.hips[i]);
+      const knee = l[`knee${k}`];
+      return f[1] < -0.12 * H && (f[0] * sin + f[2] * cos) / H < -0.13 && (all.hips[i][1] - s.root[1]) / H < 0.36 && knee[1] - s.root[1] > 0.075 * H && !c.doc.elements.some((o) => o.kind === "prop" && Math.abs(o.pos[1] + o.size[1] - knee[1]) < 0.09 * H && Math.hypot(o.pos[0] - knee[0], o.pos[2] - knee[2]) < Math.max(o.size[0], o.size[2]));
+    });
+    return side ? `The ${side === "L" ? "left" : "right"} knee hangs in the air. Lower the hips to .28 or bring the foot closer.` : null;
+  });
+  if ((b.poses?.length ?? 0) > 8) notes.push({ t: b.start, text: `${b.poses!.length} key poses is a lot for one beat. Keep the 3 to 6 that tell it, or split the beat.` });
   for (const o of c.doc.elements) {
     if (o.kind !== "prop" || o.attach || o.shape !== "box") continue;
     once((i) => {
@@ -121,9 +136,11 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   // Life and framing.
   let still = 0;
   for (let i = 1; i <= n && m.id !== "idle"; i++) {
-    still = BALLS.every((x) => dist(all[x][i], all[x][i - 1]) < 0.0004 * H) ? still + 1 : 0;
-    if (still === Math.round(1.5 * FPS)) {
-      notes.push({ t: at(i - still), text: "Everything stands dead still for more than a second. Let the hold drift a little." });
+    const looks = (k: number) => bodyAt(c, el.id, at(k))!;
+    const quiet = BALLS.every((x) => dist(all[x][i], all[x][i - 1]) < 0.00003 * H) && Math.abs(looks(i).headYaw - looks(i - 1).headYaw) < 0.05;
+    still = quiet ? still + 1 : 0;
+    if (still === Math.round(2.5 * FPS)) {
+      notes.push({ t: at(i - still), text: "Everything stands dead still for more than two seconds. Let the hold drift a little." });
       break;
     }
   }
@@ -135,4 +152,35 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   }).length;
   if (out > n * 0.35 && c.doc.shots.length) notes.push({ t: b.start, text: `The head is outside the picture for ${Math.round((out / (n + 1)) * 100)}% of the beat.` });
   return notes;
+}
+
+/** What code can put right by itself, without asking the AI to draw anything again. */
+export function tidy(b: Beat, notes: MotionNote[]): Beat {
+  if (!b.poses || !notes.length) return b;
+  const out = structuredClone(b);
+  const poses = out.poses!;
+  const has = (re: RegExp) => notes.some((n) => re.test(n.text));
+  if (has(/under the floor|goes through|slides along|knee hangs/)) out.physics = 1;
+  if (has(/straight line/)) out.arc = Math.max(out.arc ?? 0, 0.9);
+  if (has(/same frame/)) out.secondary.amount = Math.max(out.secondary.amount, 0.8);
+  if (has(/knee hangs/))
+    for (const k of poses) {
+      const back = (["footL", "footR"] as const).filter((x) => k.balls[x][2] < k.balls.hips[2] - 0.13);
+      const drop = k.balls.hips[1] - 0.29;
+      if (!back.length || drop <= 0 || drop > 0.12) continue;
+      for (const x of BALLS) if (!x.startsWith("foot") && !k.contacts?.includes(x)) k.balls[x][1] -= drop;
+    }
+  if (has(/arm can reach|too far apart|crushed/))
+    for (const k of poses) {
+      const reach = (x: Ball, on: Ball, low: number, high: number) => {
+        const d = sub(k.balls[x], k.balls[on]);
+        const l = Math.hypot(...d) || 1;
+        const to = Math.min(high, Math.max(low, l));
+        if (to !== l) k.balls[x] = k.balls[on].map((v, i) => v + (d[i] / l) * to) as Vec3;
+      };
+      reach("chest", "hips", 0.13, 0.28);
+      reach("head", "chest", 0.13, 0.28);
+      for (const h of ["handL", "handR"] as const) reach(h, "chest", 0, 0.5);
+    }
+  return out;
 }

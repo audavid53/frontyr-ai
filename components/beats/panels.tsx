@@ -2,17 +2,18 @@
 // The side panel: what you can add. Script and World are the same sections as in the rest of the app, with a
 // button that brings their contents onto the stage and the timeline.
 import { useState } from "react";
-import { CircleNotch, FilmSlate, FilmScript, MagicWand, MapPin, Person, Plus, UserPlus } from "@phosphor-icons/react";
+import { CircleNotch, FilmSlate, FilmScript, MagicWand, MapPin, Person, Plus, UserPlus, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/chip";
 import { Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { arrange, compose } from "@/lib/beats/compose";
-import { elementFromCharacter, layOutScript, suggestAll } from "@/lib/beats/direct";
+import { actOut, elementFromCharacter, layOutScript, suggestAll } from "@/lib/beats/direct";
 import { compile } from "@/lib/beats/engine";
 import { coverBeats, ELEMENT_COLORS, makeBeat, makeElement, makeShot } from "@/lib/beats/make";
 import { MOVES, type Move } from "@/lib/beats/moves";
+import { LIBRARY } from "@/lib/beats/library";
 import { PRINCIPLES, STYLE_NOTES } from "@/lib/beats/skill";
 import { docEnd, type AnimElement } from "@/lib/beats/types";
 import { saveVersion, useProjects } from "@/lib/store";
@@ -294,7 +295,7 @@ function BeatsPanel() {
   const add = (m: Move) => {
     if (!target) return toast("Add a character or an object first.", "error");
     const start = Math.round(usePlayer.getState().t * 24) / 24;
-    const b = suggestAll(makeBeat(target.id, m.id, start), target);
+    const [b] = actOut(doc, [suggestAll(makeBeat(target.id, m.id, start), target)]);
     if (m.id === "jump" && !b.turn) b.turn = 90;
     edit((d) => {
       d.beats.push(b);
@@ -322,7 +323,7 @@ function BeatsPanel() {
       usePlayer.getState().seek(start);
       usePlayer.getState().play(true);
       setText("");
-      toast(`${r.beats.length} ${r.beats.length === 1 ? "beat" : "beats"} added.${r.problem ? ` ${r.problem}, so the built-in reader wrote them.` : r.offline ? " The built-in reader wrote them: add an OpenAI key for drawn motion." : r.found ? ` The check found ${r.found} ${r.found === 1 ? "fault" : "faults"} and ${r.left ? `${r.left} ${r.left === 1 ? "is" : "are"} left. Open a beat to see them.` : "all were corrected."}` : ""}`, "success");
+      toast(`${r.beats.length} ${r.beats.length === 1 ? "beat" : "beats"} added.${r.problem ? ` ${r.problem}, so the built-in reader wrote them.` : r.offline ? " The built-in reader wrote them: add an OpenAI key for acting drawn for your scene." : r.found ? ` The check found ${r.found} ${r.found === 1 ? "fault" : "faults"} and ${r.left ? `${r.left} ${r.left === 1 ? "is" : "are"} left. Open a beat to see them.` : "all were corrected."}` : ""}`, "success");
     } finally {
       setBusy("");
     }
@@ -440,6 +441,26 @@ function SkillPanel() {
             </button>
           ))}
         </div>
+      </Section>
+      <Section title="References">
+        <p className="mb-2 text-xs leading-snug text-muted-foreground">Numbers and lessons from measured motion. The closest ones are shown to the AI so it learns the build, never the moves. Save your own from any beat.</p>
+        <ul className="space-y-2">
+          {[...(doc.references ?? []), ...LIBRARY].map((r) => (
+            <li key={r.id} className="flex items-start gap-2">
+              <details className="min-w-0 flex-1 text-xs leading-snug">
+                <summary className="cursor-pointer font-bold">{r.name}</summary>
+                <p className="mt-0.5 text-foreground/75">
+                  Ready {r.secs.ready.toFixed(2)} s, move {r.secs.move.toFixed(2)} s, rest {r.secs.rest.toFixed(2)} s. {r.lesson}
+                </p>
+              </details>
+              {doc.references?.includes(r) ? (
+                <button aria-label={`Remove ${r.name}`} onClick={() => edit((d) => void (d.references = d.references?.filter((x) => x.id !== r.id)))} className="grid size-6 place-items-center rounded-md hover:bg-black/5">
+                  <X weight="bold" className="size-3" />
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
       </Section>
       <Section title="What every beat follows">
         <dl className="space-y-3">

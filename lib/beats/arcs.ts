@@ -36,6 +36,15 @@ export function arcThrough(ts: number[], ps: Vec3[]): (t: number) => Vec3 {
  * in the seated speech of the lesson (0.4 of the distance); a hand swings out around the body.
  */
 export function bow(ts: number[], ps: Vec3[], around: Vec3[] | null, amount: number): (t: number) => Vec3 {
+  const at = bowSpans(ps, around, amount);
+  return (t) => {
+    let i = ts.length - 2;
+    while (i > 0 && t < ts[i]) i--;
+    return at(i, Math.min(1, Math.max(0, (t - ts[i]) / Math.max(1e-6, ts[i + 1] - ts[i]))));
+  };
+}
+/** The same, by span and share of the way through it. */
+export function bowSpans(ps: Vec3[], around: Vec3[] | null, amount: number): (span: number, u: number) => Vec3 {
   const spans = ps.slice(1).map((b, i): Vec3 => {
     const a = ps[i];
     const c: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -51,10 +60,7 @@ export function bow(ts: number[], ps: Vec3[], around: Vec3[] | null, amount: num
     const k = (amount * (around ? 0.32 : 0.3) * L * (around ? 1 : o)) / o;
     return [out[0] * k, out[1] * k, out[2] * k];
   });
-  return (t) => {
-    let i = ts.length - 2;
-    while (i > 0 && t < ts[i]) i--;
-    const u = Math.min(1, Math.max(0, (t - ts[i]) / Math.max(1e-6, ts[i + 1] - ts[i])));
+  return (i, u) => {
     const k = 16 * u * u * (1 - u) * (1 - u);
     const s = spans[i] ?? [0, 0, 0];
     return [s[0] * k, s[1] * k, s[2] * k];

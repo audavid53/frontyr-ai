@@ -3,7 +3,7 @@
 // "dots" show the tracked balls themselves. Every shape is placed from lib/beats/engine.ts each frame.
 import { useRef } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, SphereGeometry, Vector3 } from "three";
+import { CylinderGeometry, DoubleSide, Euler, Group, Matrix4, Mesh, SphereGeometry, Vector3 } from "three";
 import { ballAt, bodyAt, cutAge, faceAt, limbs, rotY, trail, type BallState } from "@/lib/beats/engine";
 import { drawnAt } from "@/lib/beats/make";
 import { BALL_COLOR, BALLS, type AnimElement, type Ball } from "@/lib/beats/types";
@@ -62,6 +62,17 @@ function placeTube(mesh: Mesh, a: Vec3, b: Vec3, r: number, flat = 1) {
 const LIMB = ["armL1", "armL2", "armR1", "armR2", "legL1", "legL2", "legR1", "legR2"] as const;
 const JOINT = ["shoulderL", "shoulderR", "elbowL", "elbowR", "hipL", "hipR", "kneeL", "kneeR"] as const;
 
+/** The body exactly as drawn, while its beat is being posed and nothing plays. */
+export const isPosing = (el: string, beats: { id: string; el: string; poses?: unknown[] }[]) => {
+  const { layer, sel, mode } = useView.getState();
+  return !!layer && mode === "action" && !usePlayer.getState().playing && sel?.kind === "beat" && beats.some((b) => b.id === sel.id && b.el === el && b.poses);
+};
+const DEG = Math.PI / 180;
+const e1 = new Euler();
+const x1 = new Vector3();
+const y1 = new Vector3();
+const z1 = new Vector3();
+
 export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimElement; selected: boolean; onSelect: () => void; onBallDown?: (ball: Ball, e: ThreeEvent<PointerEvent>) => void }) {
   const { compiled, doc } = useEditorApi();
   const look = useView((s) => s.look);
@@ -81,7 +92,7 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
 
   useFrame(() => {
     const t = drawnAt(doc, usePlayer.getState().t);
-    const s = bodyAt(compiled, el.id, t);
+    const s = bodyAt(compiled, el.id, t, isPosing(el.id, doc.beats));
     if (!s) return;
     const H = s.height;
     const get = (k: string) => parts.current.get(k);
@@ -90,10 +101,45 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
       const girth = b === "hips" || b === "chest" ? wide : b === "head" ? 1 + (wide - 1) * 0.15 : 1 + (wide - 1) * 0.5;
       if (!m) continue;
       placeBall(m, s.balls[b].p, (body ? RADIUS[b] * girth : DOT[b]) * H, s.balls[b]);
-      // A foot is a ball with a toe: longer forward, flatter, still turning with the body.
-      if (body && (b === "footL" || b === "footR")) m.matrix.multiply(m1.makeRotationY((s.yaw * Math.PI) / 180)).multiply(m2.makeScale(0.95, 0.8, 1.7)).multiply(m1.makeTranslation(0, 0, 0.28));
     }
     const l = limbs(s, 1 + (wide - 1) * 0.7);
+    if (body)
+      for (const side of ["L", "R"] as const) {
+        const foot = get(`foot${side}`);
+        const turned = (k: "foot" | "hand") => {
+          const [yaw, pitch, roll] = s.rig.turns[`${k}${side}`];
+          return m2.makeRotationFromEuler(e1.set(pitch * DEG, yaw * DEG, roll * DEG, "YXZ"));
+        };
+        // A foot is a ball with a toe: longer forward and flatter. Flat on the ground it turns with the body; off it, the toe stands square to the shin.
+        if (foot) {
+          const p = s.balls[`foot${side}`].p;
+          const off = Math.min(1, Math.max(0, (p[1] - s.root[1]) / H - 0.05) / 0.08);
+          const f = rotY([0, 0, 1], s.yaw);
+          const d = x1.set(p[0] - l[`knee${side}`][0], p[1] - l[`knee${side}`][1], p[2] - l[`knee${side}`][2]).normalize();
+          z1.set(f[0], 0.6, f[2]);
+          z1.addScaledVector(d, -z1.dot(d)).normalize().lerp(v1.set(...f), 1 - off).normalize();
+          y1.set(0, 1, 0).addScaledVector(z1, -z1.y).normalize();
+          x1.crossVectors(y1, z1);
+          foot.matrix.multiply(m1.makeBasis(x1, y1, z1)).multiply(turned("foot")).multiply(m2.makeScale(0.95, 0.8, 1.7)).multiply(m1.makeTranslation(0, 0, 0.28));
+        }
+        // A hand is a mitten that carries on from the forearm, with a thumb to show which way it is turned.
+        const hand = get(`hand${side}`);
+        const thumb = get(`thumb${side}`);
+        if (hand && thumb) {
+          const h = s.balls[`hand${side}`].p;
+          const e = l[`elbow${side}`];
+          z1.set(h[0] - e[0], h[1] - e[1], h[2] - e[2]).normalize();
+          const out = rotY([side === "L" ? 1 : -1, 0.35, 0], s.chestYaw);
+          y1.set(...out);
+          y1.addScaledVector(z1, -y1.dot(z1)).normalize();
+          x1.crossVectors(y1, z1);
+          hand.matrix.multiply(m1.makeBasis(x1, y1, z1)).multiply(turned("hand"));
+          thumb.matrixAutoUpdate = false;
+          thumb.matrix.copy(hand.matrix).multiply(m1.makeTranslation(side === "L" ? -0.62 : 0.62, 0, 0.42)).multiply(m2.makeScale(0.34, 0.34, 0.6));
+          thumb.matrixWorldNeedsUpdate = true;
+          hand.matrix.multiply(m2.makeScale(1, 0.72, 1.25));
+        }
+      }
     const arm = 0.034 * H * (1 + (wide - 1) * 0.6);
     const leg = 0.046 * H * (1 + (wide - 1) * 0.6);
     if (body) {
@@ -233,6 +279,13 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
           {body ? wear(b) : look === "dots" ? <meshBasicMaterial color={BALL_COLOR[b]} toneMapped={false} /> : <meshStandardMaterial color={BALL_COLOR[b]} roughness={0.35} emissive={BALL_COLOR[b]} emissiveIntensity={active === b ? 0.6 : 0.12} />}
         </mesh>
       ))}
+      {body
+        ? (["thumbL", "thumbR"] as const).map((k) => (
+            <mesh key={k} ref={reg(k)} geometry={SPHERE} castShadow frustumCulled={false}>
+              {skin}
+            </mesh>
+          ))
+        : null}
       {body
         ? JOINT.map((j) => (
             <mesh key={j} ref={reg(j)} geometry={SPHERE} castShadow frustumCulled={false}>

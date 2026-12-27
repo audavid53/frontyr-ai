@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Cube, FilmSlate, Flask, PersonSimpleRun, Plus, SignOut, Trash } from "@phosphor-icons/react";
+import { Chair, ChatCircle, Cube, FilmSlate, Flask, PersonSimpleRun, Plus, SignOut, Trash } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -13,10 +13,19 @@ import { useMe } from "@/lib/use-me";
 import { PaymentReturn } from "./top-up";
 import { isSample, refreshedSample, SAMPLES } from "@/lib/sample-registry";
 import { PALM_SAMPLE_ID } from "@/lib/beats/sample-palm";
+import { CHAIR_SAMPLE_ID } from "@/lib/beats/sample-chair";
+import { SITS_SAMPLE_ID } from "@/lib/beats/sample-sits";
 import { blankAnimation } from "@/lib/beats/project";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
 import { pullRemoteProjects } from "@/lib/sync";
+
+const TILES: Record<string, { background: string; icon: React.ReactNode }> = {
+  [PALM_SAMPLE_ID]: { background: "linear-gradient(160deg,#ffb27a,#e4532f)", icon: <PersonSimpleRun weight="fill" /> },
+  [CHAIR_SAMPLE_ID]: { background: "linear-gradient(160deg,#7fc6c0,#2f6f73)", icon: <ChatCircle weight="fill" /> },
+  [SITS_SAMPLE_ID]: { background: "linear-gradient(160deg,#c7b2f7,#6b4fc9)", icon: <Chair weight="fill" /> },
+  "sample-lab-short": { background: "linear-gradient(160deg,#b4e05a,#4e9a1a)", icon: <Flask weight="fill" /> },
+};
 
 export function StudioHome() {
   const router = useRouter();
@@ -76,8 +85,8 @@ export function StudioHome() {
       <div className="mt-5 space-y-2.5">
         {SAMPLES.map((sm, i) => (
           <button key={sm.id} onClick={() => openSample(sm.id)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: sm.id === PALM_SAMPLE_ID ? "linear-gradient(160deg,#ffb27a,#e4532f)" : i === 1 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#b4e05a,#4e9a1a)" }}>
-              {sm.id === PALM_SAMPLE_ID ? <PersonSimpleRun weight="fill" className="size-7 text-white" /> : i === 1 ? <Cube weight="fill" className="size-7 text-white" /> : <Flask weight="fill" className="size-7 text-white" />}
+            <span className="grid size-14 place-items-center rounded-2xl text-white [&>svg]:size-7" style={{ background: TILES[sm.id]?.background ?? "linear-gradient(160deg,#d4d7db,#6b7075)" }}>
+              {TILES[sm.id]?.icon ?? <Cube weight="fill" />}
             </span>
             <span className="flex-1">
               <span className="flex items-center gap-2 text-[15px] font-bold">

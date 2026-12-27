@@ -6,6 +6,7 @@ import { createContext, useContext } from "react";
 import type { Project } from "@/lib/types";
 import type { Compiled } from "@/lib/beats/engine";
 import type { AnimDoc, Ball } from "@/lib/beats/types";
+import type { Handle, PoseLayer } from "@/lib/beats/pose-tools";
 
 export type Look = "body" | "balls" | "dots";
 export type Selection = { kind: "beat" | "element" | "shot"; id: string } | null;
@@ -37,11 +38,18 @@ interface View {
   sel: Selection;
   /** The ball whose arc and pose are being worked on. */
   ball: Ball | null;
+  /** The pose tool: one layer of the body at a time, so nothing is pulled by accident. Null when it is off. */
+  layer: PoseLayer | null;
+  /** The part of the pose being worked on, and the key pose it belongs to. */
+  handle: Handle | null;
+  pose: string | null;
+  /** Suggested reactions somebody has turned down. */
+  dismissed: string[];
   /** Pixels per second. */
   zoom: number;
   set: (v: Partial<Omit<View, "set">>) => void;
 }
-export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", orbit: false, arcs: true, thirds: false, reference: false, panel: "beats", sel: null, ball: null, zoom: 150, set: (v) => set("sel" in v && v.sel?.kind !== "beat" ? { orbit: false, ...v } : v) }));
+export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", orbit: false, arcs: true, thirds: false, reference: false, panel: "beats", sel: null, ball: null, layer: null, handle: null, pose: null, dismissed: [], zoom: 150, set: (v) => set((s) => ("sel" in v && (v.sel?.kind !== "beat" || v.sel.id !== s.sel?.id) ? { pose: null, handle: null, ...(v.sel?.kind !== "beat" ? { orbit: false } : {}), ...v } : v)) }));
 
 export interface EditorApi {
   project: Project;

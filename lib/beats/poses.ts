@@ -2,7 +2,7 @@
 // between the feet. The ones marked (measured) were read frame by frame from the tracked balls of the
 // palm tree shot in the "everything is a bouncing ball" lesson.
 import type { Vec3 } from "@/lib/types";
-import { BALLS, type Ball } from "./types";
+import { BALLS, type Ball, type Shoulder } from "./types";
 
 export interface Pose {
   balls: Record<Ball, Vec3>;
@@ -10,6 +10,7 @@ export interface Pose {
   twist: number;
   /** Head turned and tipped against the chest, degrees. */
   look: [number, number];
+  shoulders?: { L: Shoulder; R: Shoulder };
 }
 
 const pose = (hips: Vec3, chest: Vec3, head: Vec3, handL: Vec3, handR: Vec3, footL: Vec3, footR: Vec3, twist = 0, look: [number, number] = [0, 0]): Pose => ({ balls: { hips, chest, head, handL, handR, footL, footR }, twist, look });
@@ -25,10 +26,12 @@ export const POSES = {
   "sit-arms": pose([0, 0.29, -0.12], [0, 0.5, -0.12], [0.02, 0.71, -0.09], [0.388, 0.325, 0.12], [-0.388, 0.322, 0.12], [0.12, 0.03, 0.17], [-0.12, 0.03, 0.17]),
   "sit-back": pose([0, 0.4, -0.13], [0, 0.56, 0.05], [0, 0.75, 0.13], [0.16, 0.36, 0.17], [-0.16, 0.36, 0.17], [0.1, 0.03, 0.12], [-0.1, 0.03, 0.12]),
   kneel: pose([0, 0.29, -0.03], [0, 0.5, 0], [0, 0.71, 0.03], [0.16, 0.33, 0.14], [-0.16, 0.33, 0.14], [0.1, 0.03, 0.18], [-0.1, 0.03, -0.22]),
+  "kneel-both": pose([0, 0.28, 0], [0, 0.49, 0.01], [0, 0.7, 0.03], [0.14, 0.27, 0.08], [-0.14, 0.27, 0.08], [0.09, 0.03, -0.22], [-0.09, 0.03, -0.22]),
+  "kneel-low": pose([0, 0.36, -0.06], [0, 0.55, 0.05], [0, 0.74, 0.12], [0.17, 0.36, 0.2], [-0.2, 0.4, 0.06], [0.1, 0.03, 0.17], [-0.1, 0.03, -0.2]),
   lie: pose([0, 0.12, 0], [0, 0.12, -0.23], [0, 0.12, -0.45], [0.23, 0.07, -0.08], [-0.23, 0.07, -0.08], [0.09, 0.07, 0.45], [-0.09, 0.07, 0.45]),
   cheer: pose([0, 0.49, 0.02], [0, 0.71, -0.01], [0, 0.92, -0.02], [0.24, 1.1, 0.05], [-0.24, 1.1, 0.05], [0.14, 0.03, 0.02], [-0.14, 0.03, 0.02], 0, [0, -14]),
   point: pose([0, 0.46, 0], [0.01, 0.67, 0.03], [0.01, 0.88, 0.06], [0.12, 0.68, 0.44], [-0.22, 0.45, -0.03], [0.12, 0.03, 0.12], [-0.1, 0.03, -0.08], -18, [14, 0]),
-  shrug: pose([0, 0.46, 0], [0, 0.67, -0.01], [0, 0.86, 0.03], [0.32, 0.6, 0.14], [-0.32, 0.6, 0.14], [0.11, 0.03, 0.03], [-0.11, 0.03, 0.03], 0, [0, 6]),
+  shrug: { ...pose([0, 0.46, 0], [0, 0.67, -0.01], [0, 0.86, 0.03], [0.32, 0.6, 0.14], [-0.32, 0.6, 0.14], [0.11, 0.03, 0.03], [-0.11, 0.03, 0.03], 0, [0, 6]), shoulders: { L: [0.05, 0.01], R: [0.05, 0.01] } },
   "hands-on-hips": pose([0.01, 0.47, 0], [0, 0.69, -0.01], [0, 0.91, 0], [0.17, 0.49, 0.05], [-0.17, 0.49, 0.05], [0.14, 0.03, 0.03], [-0.14, 0.03, 0.03]),
   "wave-out": pose([0, 0.47, 0], [-0.01, 0.68, 0], [0.01, 0.89, 0.02], [0.34, 0.93, 0.08], [-0.21, 0.44, 0.05], [0.1, 0.03, 0.03], [-0.1, 0.03, 0.03]),
   "wave-in": pose([0, 0.47, 0], [-0.01, 0.68, 0], [0.02, 0.89, 0.02], [0.17, 0.99, 0.09], [-0.21, 0.44, 0.05], [0.1, 0.03, 0.03], [-0.1, 0.03, 0.03]),
@@ -68,7 +71,8 @@ export const END_POSES: { id: PoseId; label: string }[] = [
   { id: "hands-on-hips", label: "Hands on hips" },
   { id: "cheer", label: "Arms up" },
   { id: "sit", label: "Sitting" },
-  { id: "kneel", label: "Kneeling" },
+  { id: "kneel", label: "On one knee" },
+  { id: "kneel-both", label: "On both knees" },
   { id: "lie", label: "Lying down" },
   { id: "droop", label: "Drooping" },
   { id: "shrug", label: "Shrug" },
@@ -84,11 +88,12 @@ export function mirror(p: Pose): Pose {
     const v = p.balls[SWAP[b]];
     balls[b] = [-v[0], v[1], v[2]];
   }
-  return { balls, twist: -p.twist, look: [-p.look[0], p.look[1]] };
+  return { balls, twist: -p.twist, look: [-p.look[0], p.look[1]], ...(p.shoulders ? { shoulders: { L: p.shoulders.R, R: p.shoulders.L } } : {}) };
 }
 
 export function mix(a: Pose, b: Pose, t: number): Pose {
   const balls = {} as Record<Ball, Vec3>;
   for (const k of BALLS) balls[k] = a.balls[k].map((v, i) => v + (b.balls[k][i] - v) * t) as Vec3;
-  return { balls, twist: a.twist + (b.twist - a.twist) * t, look: [a.look[0] + (b.look[0] - a.look[0]) * t, a.look[1] + (b.look[1] - a.look[1]) * t] };
+  return { balls, twist: a.twist + (b.twist - a.twist) * t, look: [a.look[0] + (b.look[0] - a.look[0]) * t, a.look[1] + (b.look[1] - a.look[1]) * t], ...(a.shoulders || b.shoulders ? { shoulders: { L: mixShoulder(a.shoulders?.L, b.shoulders?.L, t), R: mixShoulder(a.shoulders?.R, b.shoulders?.R, t) } } : {}) };
 }
+export const mixShoulder = (a: Shoulder = [0, 0], b: Shoulder = [0, 0], t: number): Shoulder => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
