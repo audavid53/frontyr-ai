@@ -1,0 +1,278 @@
+"use client";
+// A character drawn as balls. "Body" joins them with limbs in the character's own colours; "balls" and
+// "dots" show the tracked balls themselves. Every shape is placed from lib/beats/engine.ts each frame.
+import { useRef } from "react";
+import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, SphereGeometry, Vector3 } from "three";
+import { ballAt, bodyAt, cutAge, limbs, rotY, trail, type BallState } from "@/lib/beats/engine";
+import { drawnAt } from "@/lib/beats/make";
+import { BALL_COLOR, BALLS, type AnimElement, type Ball } from "@/lib/beats/types";
+import type { Vec3 } from "@/lib/types";
+import { useEditorApi, usePlayer, useView } from "./state";
+
+const SPHERE = new SphereGeometry(1, 32, 24);
+const TUBE = new CylinderGeometry(1, 1, 1, 20, 1, true);
+/** Hips to chest: narrower at the top of the unit, as wide as the two balls it joins. */
+const WAIST = new CylinderGeometry(0.98, 1, 1, 32, 1, true);
+const SKIRT = new CylinderGeometry(0.8, 1.2, 1, 32, 3, true);
+const CAPE_ROWS = 9;
+const CAPE_COLS = 7;
+const UP = new Vector3(0, 1, 0);
+
+/** Ball sizes in body heights. */
+const RADIUS: Record<Ball, number> = { hips: 0.118, chest: 0.122, head: 0.108, handL: 0.05, handR: 0.05, footL: 0.05, footR: 0.05 };
+const DOT: Record<Ball, number> = { hips: 0.105, chest: 0.05, head: 0.065, handL: 0.062, handR: 0.055, footL: 0.062, footR: 0.05 };
+const BUILD = { slim: 0.8, average: 1, stocky: 1.32 } as const;
+
+const v1 = new Vector3();
+const v2 = new Vector3();
+const m1 = new Matrix4();
+const m2 = new Matrix4();
+
+/** Volume-keeping stretch along the travel, then squash straight down. */
+function placeBall(mesh: Mesh, p: Vec3, r: number, s?: BallState) {
+  mesh.matrixAutoUpdate = false;
+  const q = s?.squash ?? 1;
+  const w = 1 / Math.sqrt(q);
+  m1.makeScale(w * r, q * r, w * r);
+  if (s && s.stretch > 1.005) {
+    const k = s.stretch;
+    const a = 1 / Math.sqrt(k);
+    const [x, y, z] = s.dir;
+    const d = k - a;
+    m2.set(a + d * x * x, d * x * y, d * x * z, 0, d * x * y, a + d * y * y, d * y * z, 0, d * x * z, d * y * z, a + d * z * z, 0, 0, 0, 0, 1);
+    m1.premultiply(m2);
+  }
+  m1.setPosition(p[0], p[1], p[2]);
+  mesh.matrix.copy(m1);
+  mesh.matrixWorldNeedsUpdate = true;
+}
+function placeTube(mesh: Mesh, a: Vec3, b: Vec3, r: number, flat = 1) {
+  v1.set(...a);
+  v2.set(...b).sub(v1);
+  const L = v2.length();
+  mesh.visible = L > 1e-4;
+  mesh.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  mesh.quaternion.setFromUnitVectors(UP, v2.normalize());
+  mesh.scale.set(r, L, r * flat);
+}
+
+const LIMB = ["armL1", "armL2", "armR1", "armR2", "legL1", "legL2", "legR1", "legR2"] as const;
+const JOINT = ["shoulderL", "shoulderR", "elbowL", "elbowR", "hipL", "hipR", "kneeL", "kneeR"] as const;
+
+export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimElement; selected: boolean; onSelect: () => void; onBallDown?: (ball: Ball, e: ThreeEvent<PointerEvent>) => void }) {
+  const { compiled, doc } = useEditorApi();
+  const look = useView((s) => s.look);
+  const active = useView((s) => s.ball);
+  const parts = useRef(new Map<string, Mesh>());
+  const face = useRef<Group>(null);
+  const hair = useRef<(Mesh | null)[]>([]);
+  const cape = useRef<Mesh>(null);
+  const skirt = useRef<Mesh>(null);
+  const reg = (k: string) => (m: Mesh | null) => void (m ? parts.current.set(k, m) : parts.current.delete(k));
+  const body = look === "body";
+  const wide = BUILD[el.build];
+
+  useFrame(() => {
+    const t = drawnAt(doc, usePlayer.getState().t);
+    const s = bodyAt(compiled, el.id, t);
+    if (!s) return;
+    const H = s.height;
+    const get = (k: string) => parts.current.get(k);
+    for (const b of BALLS) {
+      const m = get(b);
+      const girth = b === "hips" || b === "chest" ? wide : b === "head" ? 1 + (wide - 1) * 0.15 : 1 + (wide - 1) * 0.5;
+      if (!m) continue;
+      placeBall(m, s.balls[b].p, (body ? RADIUS[b] * girth : DOT[b]) * H, s.balls[b]);
+      // A foot is a ball with a toe: longer forward, flatter, still turning with the body.
+      if (body && (b === "footL" || b === "footR")) m.matrix.multiply(m1.makeRotationY((s.yaw * Math.PI) / 180)).multiply(m2.makeScale(0.95, 0.8, 1.7)).multiply(m1.makeTranslation(0, 0, 0.28));
+    }
+    const l = limbs(s, 1 + (wide - 1) * 0.7);
+    const arm = 0.034 * H * (1 + (wide - 1) * 0.6);
+    const leg = 0.046 * H * (1 + (wide - 1) * 0.6);
+    if (body) {
+      for (const j of JOINT) {
+        const m = get(j);
+        if (m) placeBall(m, l[j], j.startsWith("shoulder") ? arm * 1.72 : j.startsWith("elbow") ? arm : j.startsWith("hip") ? leg * 1.25 : leg);
+      }
+      const tube = (k: string, a: Vec3, b: Vec3, r: number, flat = 1) => {
+        const m = get(k);
+        if (m) placeTube(m, a, b, r, flat);
+      };
+      tube("armL1", l.shoulderL, l.elbowL, arm);
+      tube("armL2", l.elbowL, s.balls.handL.p, arm * 0.95);
+      tube("armR1", l.shoulderR, l.elbowR, arm);
+      tube("armR2", l.elbowR, s.balls.handR.p, arm * 0.95);
+      tube("legL1", l.hipL, l.kneeL, leg);
+      tube("legL2", l.kneeL, s.balls.footL.p, leg * 0.92);
+      tube("legR1", l.hipR, l.kneeR, leg);
+      tube("legR2", l.kneeR, s.balls.footR.p, leg * 0.92);
+      tube("waist", s.balls.hips.p, s.balls.chest.p, RADIUS.hips * wide * H * 0.99);
+      tube("neck", s.balls.chest.p, s.balls.head.p, 0.05 * H * (1 + (wide - 1) * 0.6));
+    } else {
+      const tube = (k: string, a: Ball, b: Ball) => {
+        const m = get(k);
+        if (m) placeTube(m, s.balls[a].p, s.balls[b].p, 0.006 * H);
+      };
+      tube("waist", "hips", "chest");
+      tube("neck", "chest", "head");
+      tube("armL1", "chest", "handL");
+      tube("armR1", "chest", "handR");
+      tube("legL1", "hips", "footL");
+      tube("legR1", "hips", "footR");
+    }
+    if (face.current) {
+      const h = s.balls.head;
+      face.current.position.set(...h.p);
+      face.current.rotation.set((s.headPitch * Math.PI) / 180, (s.headYaw * Math.PI) / 180, 0, "YXZ");
+      face.current.scale.set(H / Math.sqrt(h.squash), H * h.squash, H / Math.sqrt(h.squash));
+    }
+    // Loose parts hang from springs that follow the body late.
+    const since = cutAge(compiled, el.id, t);
+    if (el.hair !== "none" && body) {
+      const n = el.hair === "long" ? 5 : 3;
+      const head = (x: number) => ballAt(compiled, el.id, "head", x);
+      for (let i = 0; i < n; i++) {
+        const m = hair.current[i];
+        if (!m) continue;
+        const from = i === 0 ? s.balls.head.p : trail(head, t, 5.2 - i * (el.hair === "long" ? 0.75 : 0.9), 0.3, since);
+        const back = rotY(el.hair === "long" ? [0, 0.075 - i * 0.05, -0.095 - i * 0.012] : [0, [0.058, 0.128, 0.165][i], [-0.034, -0.035, -0.045][i]], s.headYaw);
+        const gap: Vec3 = [from[0] - s.balls.head.p[0], from[1] - s.balls.head.p[1], from[2] - s.balls.head.p[2]];
+        const far = Math.hypot(...gap) / (0.14 * H * (i / n + 0.2));
+        const k = far > 1 ? 1 / far : 1;
+        placeBall(m, [s.balls.head.p[0] + gap[0] * k + back[0] * H, s.balls.head.p[1] + gap[1] * k + back[1] * H, s.balls.head.p[2] + gap[2] * k + back[2] * H], (el.hair === "long" ? 0.054 - i * 0.004 : [0.074, 0.046, 0.034][i]) * H);
+      }
+    }
+    if (el.cloth === "cape" && body) {
+      // A sheet hung from the shoulders. Each row follows the chest later than the one above, held to it by its length.
+      const g = cape.current?.geometry;
+      const pos = g?.attributes.position;
+      if (g && pos) {
+        const chest = (x: number) => ballAt(compiled, el.id, "chest", x);
+        const side = rotY([1, 0, 0], s.chestYaw);
+        const back = rotY([0, 0, -1], s.chestYaw);
+        const c = s.balls.chest.p;
+        const r = 0.125 * wide * H;
+        let row: Vec3 = [c[0] + back[0] * r, c[1] + 0.075 * H, c[2] + back[2] * r];
+        for (let i = 0; i < CAPE_ROWS; i++) {
+          if (i) {
+            const late = trail(chest, t, 3.6 - i * 0.28, 0.4, since);
+            const u = i / (CAPE_ROWS - 1);
+            const want: Vec3 = [0, 1, 2].map((k) => late[k] + back[k] * (r + 0.09 * H * u) - (k === 1 ? 0.6 * H * u - 0.075 * H : 0) - row[k]) as Vec3;
+            const len = Math.hypot(...want) || 1;
+            const step = (0.6 * H) / (CAPE_ROWS - 1);
+            const next = row.map((v, k) => v + (want[k] / len) * step) as Vec3;
+            // Never through the back, never through the floor.
+            const out = (next[0] - c[0]) * back[0] + (next[2] - c[2]) * back[2];
+            const push = Math.max(0, r - out);
+            row = [next[0] + back[0] * push, Math.max(s.root[1] + 0.02 * H, next[1]), next[2] + back[2] * push];
+          }
+          const w = (0.11 + 0.075 * (i / (CAPE_ROWS - 1))) * wide * H;
+          for (let j = 0; j < CAPE_COLS; j++) {
+            const v = (j / (CAPE_COLS - 1)) * 2 - 1;
+            const wrap = -v * v * 0.05 * wide * H;
+            pos.setXYZ(i * CAPE_COLS + j, row[0] + side[0] * v * w + back[0] * wrap, row[1], row[2] + side[2] * v * w + back[2] * wrap);
+          }
+        }
+        pos.needsUpdate = true;
+        g.computeVertexNormals();
+      }
+    }
+    if (el.cloth === "skirt" && body && skirt.current) {
+      const hips = (x: number) => ballAt(compiled, el.id, "hips", x);
+      const lag = trail(hips, t, 3.6, 0.35, since);
+      const h = s.balls.hips.p;
+      const k = 0.55;
+      // The hem follows late: it rides up in a drop and swings past at a stop. The knees hold it off the floor.
+      const lift = Math.max(-0.05, Math.min(0.12, (lag[1] - h[1]) / H)) * H * k;
+      const hem: Vec3 = [h[0] + (lag[0] - h[0]) * k * 0.7, h[1] - 0.17 * H + lift, h[2] + (lag[2] - h[2]) * k * 0.7];
+      hem[1] = Math.max(hem[1], Math.min(s.balls.footL.p[1], s.balls.footR.p[1]) + 0.02 * H);
+      const top: Vec3 = [h[0], h[1] + 0.045 * H, h[2]];
+      placeTube(skirt.current, hem, top, 0.128 * H * wide);
+      const short = Math.max(0.05 * H, Math.hypot(top[0] - hem[0], top[1] - hem[1], top[2] - hem[2]));
+      const flare = Math.sqrt((0.215 * H) / short);
+      skirt.current.scale.x *= Math.min(1.3, flare);
+      skirt.current.scale.z *= Math.min(1.3, flare);
+    }
+  });
+
+  const glow = selected ? "#7ab82b" : "#000000";
+  const skin = <meshStandardMaterial color={el.color} roughness={0.62} emissive={glow} emissiveIntensity={selected ? 0.12 : 0} />;
+  const cloth = <meshStandardMaterial color={el.accent} roughness={0.8} side={DoubleSide} emissive={glow} emissiveIntensity={selected ? 0.12 : 0} />;
+  // Which parts each outfit covers.
+  const shorts = <meshStandardMaterial color="#3d4a5c" roughness={0.85} emissive={glow} emissiveIntensity={selected ? 0.12 : 0} />;
+  const wear = (part: string) => {
+    if (el.cloth === "skirt" || el.cloth === "cape") return part === "hips" || (el.cloth === "cape" && part.startsWith("hip")) ? cloth : skin;
+    if (el.cloth !== "outfit") return skin;
+    if (/^(chest|waist|shoulder|arm.1)/.test(part)) return cloth;
+    return /^(hip|leg.1)/.test(part) ? shorts : skin;
+  };
+  const down = (b: Ball) => (e: ThreeEvent<PointerEvent>) => onBallDown?.(b, e);
+  return (
+    <group
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+    >
+      {BALLS.map((b) => (
+        <mesh key={`${b}${body}`} ref={reg(b)} geometry={SPHERE} castShadow={look !== "dots"} frustumCulled={false} onPointerDown={down(b)}>
+          {body ? wear(b) : look === "dots" ? <meshBasicMaterial color={BALL_COLOR[b]} toneMapped={false} /> : <meshStandardMaterial color={BALL_COLOR[b]} roughness={0.35} emissive={BALL_COLOR[b]} emissiveIntensity={active === b ? 0.6 : 0.12} />}
+        </mesh>
+      ))}
+      {body
+        ? JOINT.map((j) => (
+            <mesh key={j} ref={reg(j)} geometry={SPHERE} castShadow frustumCulled={false}>
+              {wear(j)}
+            </mesh>
+          ))
+        : null}
+      {(body ? [...LIMB, "waist", "neck"] : look === "balls" ? ["waist", "neck", "armL1", "armR1", "legL1", "legR1"] : []).map((k) => (
+        <mesh key={`${k}${body}`} ref={reg(k)} geometry={k === "waist" ? WAIST : TUBE} castShadow frustumCulled={false}>
+          {body ? wear(k) : <meshStandardMaterial color="#5b6653" roughness={0.9} />}
+        </mesh>
+      ))}
+      {body ? (
+        <>
+          {/* The face: a flat place on the head ball. Expression sprites go here later. */}
+          <group ref={face}>
+            {[-1, 1].map((x) => (
+              <group key={x} position={[x * 0.04, 0.012, 0.094]}>
+                <mesh geometry={SPHERE} scale={[0.0165, 0.025, 0.012]}>
+                  <meshBasicMaterial color="#1d1712" />
+                </mesh>
+                <mesh geometry={SPHERE} position={[0.005, 0.01, 0.011]} scale={0.0055}>
+                  <meshBasicMaterial color="#ffffff" />
+                </mesh>
+                <mesh geometry={SPHERE} position={[0, 0.039, 0.0]} rotation={[0, 0, x * -0.18]} scale={[0.022, 0.0055, 0.009]}>
+                  <meshBasicMaterial color="#33231b" />
+                </mesh>
+              </group>
+            ))}
+            <mesh geometry={SPHERE} position={[0, -0.014, 0.108]} scale={[0.02, 0.016, 0.017]}>
+              {skin}
+            </mesh>
+          </group>
+          {el.hair !== "none"
+            ? Array.from({ length: el.hair === "long" ? 5 : 3 }, (_, i) => (
+                <mesh key={`h${i}`} ref={(m) => void (hair.current[i] = m)} geometry={SPHERE} castShadow frustumCulled={false}>
+                  <meshStandardMaterial color="#33231b" roughness={0.9} />
+                </mesh>
+              ))
+            : null}
+          {el.cloth === "cape" ? (
+            <mesh ref={cape} castShadow frustumCulled={false}>
+              <planeGeometry args={[1, 1, CAPE_COLS - 1, CAPE_ROWS - 1]} />
+              {cloth}
+            </mesh>
+          ) : null}
+          {el.cloth === "skirt" ? (
+            <mesh ref={skirt} geometry={SKIRT} castShadow frustumCulled={false}>
+              {cloth}
+            </mesh>
+          ) : null}
+        </>
+      ) : null}
+    </group>
+  );
+}

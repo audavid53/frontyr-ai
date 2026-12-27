@@ -1,0 +1,745 @@
+// Turns beats into motion. Pure: the same document and time always give the same picture, so scrubbing,
+// playing, exporting and testing agree.
+//
+// How it works, following the "everything is a bouncing ball" idea:
+//   1. Each beat places key poses in its anticipation, action and settle, and moves a floor point (the
+//      root) along its path with its spacing.
+//   2. Every ball runs through its own keys on a smooth curve, so each one draws its own arc.
+//   3. The balls are then pulled apart in time: the driver leads and the others arrive later, link by link.
+//   4. Speed stretches a ball along its travel, a hit squashes it, and its volume stays the same.
+import type { Vec3 } from "@/lib/types";
+import { BALLS, STYLES, type AnimDoc, type AnimElement, type Attach, type Ball, type Beat, type Intent, type Spacing } from "./types";
+import { mirror, mix, poseOf, POSES, type Pose } from "./poses";
+import { moveOf, type Move, type Phase } from "./moves";
+
+const RAD = Math.PI / 180;
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const smooth = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+export const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** Character axes (x = its left, z = forward) to world axes, for a facing in degrees. */
+export const rotY = (v: Vec3, deg: number): Vec3 => {
+  const s = Math.sin(deg * RAD);
+  const c = Math.cos(deg * RAD);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+};
+/** The same direction written as the closest turn from `from`. */
+const nearest = (deg: number, from: number) => from + ((((deg - from) % 360) + 540) % 360) - 180;
+
+/* ───────────── spacing and paths ───────────── */
+
+const SNAP = 0.35;
+export function spacingAt(kind: Spacing, u: number): number {
+  const x = clamp(u, 0, 1);
+  if (kind === "constant") return x;
+  if (kind === "ease-in") return x * x;
+  if (kind === "ease-out") return 1 - (1 - x) * (1 - x);
+  if (kind === "snap-hold") return 1 - (1 - Math.min(1, x / SNAP)) ** 3;
+  return smooth(x);
+}
+/** The moment (0…1) at which that spacing has covered `p` of the way. */
+export function spacingTime(kind: Spacing, p: number): number {
+  if (p <= 0) return 0;
+  if (p >= 1) return 1;
+  let a = 0;
+  let b = 1;
+  for (let i = 0; i < 24; i++) {
+    const m = (a + b) / 2;
+    if (spacingAt(kind, m) < p) a = m;
+    else b = m;
+  }
+  return (a + b) / 2;
+}
+
+/** Heights of a ball let go at 1, at `u` of its bounces (0…1), each hop keeping 55% of the height. */
+export function bounceAt(u: number, hops = 4): number {
+  const keep = 0.55;
+  const T = Array.from({ length: hops }, (_, i) => (i === 0 ? 1 : 2 * Math.sqrt(keep ** i)));
+  let t = clamp(u, 0, 1) * T.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < hops; i++) {
+    if (t <= T[i] || i === hops - 1) {
+      if (i === 0) return Math.max(0, 1 - t * t);
+      const x = clamp(t / T[i], 0, 1);
+      return 4 * keep ** i * x * (1 - x);
+    }
+    t -= T[i];
+  }
+  return 0;
+}
+
+/** Offset from the start after `p` of the path. */
+export function pathAt(path: Beat["path"], p: number): Vec3 {
+  if (path.shape === "none") return [0, 0, 0];
+  const v: Vec3 = [path.to[0] * p, path.to[1] * p, path.to[2] * p];
+  if (path.shape === "arc") v[1] += 4 * path.height * p * (1 - p);
+  if (path.shape === "bounce") v[1] += path.height * bounceAt(p);
+  if (path.shape === "curve") {
+    const L = Math.hypot(path.to[0], path.to[2]) || 1;
+    const side = path.bend * Math.sin(Math.PI * p);
+    v[0] += (path.to[2] / L) * side;
+    v[2] += (-path.to[0] / L) * side;
+  }
+  return v;
+}
+
+/** Seconds of each phase; anticipation and settle shrink when the beat is too short for them. */
+export function phases(b: Pick<Beat, "dur" | "antic" | "settle">) {
+  const dur = Math.max(0.05, b.dur);
+  const k = Math.min(1, (dur * 0.9) / Math.max(1e-6, b.antic.secs + b.settle.secs));
+  const antic = b.antic.secs * k;
+  const settle = b.settle.secs * k;
+  return { antic, action: dur - antic - settle, settle, dur };
+}
+
+/* ───────────── curves ───────────── */
+
+/** Monotone cubic through (ts, xs): smooth, and never swings past a key that nobody drew. */
+export function curve(ts: number[], xs: number[]): (t: number) => number {
+  const n = ts.length;
+  if (n === 1) return () => xs[0];
+  const h = Array.from({ length: n - 1 }, (_, i) => Math.max(1e-6, ts[i + 1] - ts[i]));
+  const d = h.map((w, i) => (xs[i + 1] - xs[i]) / w);
+  const m = xs.map((_, i) => {
+    if (i === 0 || i === n - 1) return 0;
+    if (d[i - 1] * d[i] <= 0) return 0;
+    const w1 = 2 * h[i] + h[i - 1];
+    const w2 = h[i] + 2 * h[i - 1];
+    return (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+  });
+  return (t) => {
+    if (t <= ts[0]) return xs[0];
+    if (t >= ts[n - 1]) return xs[n - 1];
+    let i = 0;
+    while (t > ts[i + 1]) i++;
+    const u = (t - ts[i]) / h[i];
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * xs[i] + (u3 - 2 * u2 + u) * h[i] * m[i] + (-2 * u3 + 3 * u2) * xs[i + 1] + (u3 - u2) * h[i] * m[i + 1];
+  };
+}
+const curve3 = (ts: number[], xs: Vec3[]) => {
+  const f = [0, 1, 2].map((i) => curve(ts, xs.map((v) => v[i])));
+  return (t: number): Vec3 => [f[0](t), f[1](t), f[2](t)];
+};
+
+/* ───────────── intent ───────────── */
+
+/** What a feeling does to every pose (body heights, character axes) and to the way the body moves. */
+const FEEL: Record<Intent, { hips?: Vec3; chest?: Vec3; head?: Vec3; hands?: Vec3; shake?: number; bounce?: number }> = {
+  neutral: {},
+  confident: { chest: [0, 0.02, -0.015], head: [0, 0.03, -0.01], hands: [0.03, 0, 0] },
+  playful: { hips: [0.02, 0, 0], head: [-0.03, 0.01, 0], hands: [0.04, 0.05, 0], bounce: 0.018 },
+  panicked: { chest: [0, 0.02, -0.03], head: [0, 0.01, -0.04], hands: [0.07, 0.17, 0.03], shake: 0.014 },
+  tired: { hips: [0, -0.03, 0], chest: [0, -0.06, 0.05], head: [0, -0.1, 0.1], hands: [-0.02, -0.07, 0.04] },
+  sad: { hips: [0, -0.01, 0], chest: [0, -0.04, 0.03], head: [0, -0.08, 0.08], hands: [-0.05, -0.04, 0.03] },
+  angry: { hips: [0, -0.03, 0], chest: [0, -0.01, 0.06], head: [0, -0.03, 0.1], hands: [0.05, 0.03, 0.02], shake: 0.004 },
+  sneaky: { hips: [0, -0.08, -0.02], chest: [0, -0.1, 0.05], head: [0, -0.12, 0.1], hands: [-0.05, 0.16, 0.12] },
+};
+/** How a feeling changes the pace: timing suggestions use it (lib/beats/direct.ts). */
+export const TEMPO: Record<Intent, number> = { neutral: 1, confident: 1.05, playful: 0.95, panicked: 0.72, tired: 1.45, sad: 1.35, angry: 0.85, sneaky: 1.3 };
+
+function feel(p: Pose, intent: Intent, k: number): Pose {
+  const f = FEEL[intent];
+  if (!k || intent === "neutral") return p;
+  const b = p.balls;
+  const h = f.hands ?? [0, 0, 0];
+  return {
+    ...p,
+    balls: { ...b, hips: add(b.hips, f.hips ?? [0, 0, 0], k), chest: add(b.chest, f.chest ?? [0, 0, 0], k), head: add(b.head, f.head ?? [0, 0, 0], k), handL: add(b.handL, h, k), handR: add(b.handR, [-h[0], h[1], h[2]], k) },
+  };
+}
+
+/* ───────────── compile ───────────── */
+
+/** Everything about a character at one moment, before the balls are pulled apart in time. */
+interface Raw {
+  root: Vec3;
+  yaw: number;
+  twist: number;
+  look: [number, number];
+  /** World metres, relative to the root. */
+  off: Record<Ball, Vec3>;
+}
+interface Segment {
+  t0: number;
+  t1: number;
+  beat?: Beat;
+  at: (local: number) => Raw;
+  lag: Record<Ball, number>;
+}
+interface Overlay {
+  t0: number;
+  t1: number;
+  beat: Beat;
+  region: "arms" | "head";
+  /** Offsets from the chest in body heights, character axes. */
+  at: (local: number) => { balls: Partial<Record<Ball, Vec3>>; look: [number, number] };
+  weight: (local: number) => number;
+}
+export interface KeyPose {
+  name: string;
+  /** Seconds from the start of the beat. */
+  t: number;
+  phase: Phase | "end";
+}
+interface CharTrack {
+  kind: "character";
+  el: AnimElement;
+  segs: Segment[];
+  overlays: Overlay[];
+  impacts: { t: number; strength: number }[];
+}
+interface PropSegment {
+  t0: number;
+  t1: number;
+  beat?: Beat;
+  attach?: Attach;
+  /** Free position and spin (radians about the travel axis). */
+  at?: (local: number) => { p: Vec3; spin: number };
+}
+interface PropTrack {
+  kind: "prop";
+  el: AnimElement;
+  segs: PropSegment[];
+  impacts: { t: number; strength: number }[];
+}
+export interface Compiled {
+  doc: AnimDoc;
+  tracks: Map<string, CharTrack | PropTrack>;
+  keys: Map<string, KeyPose[]>;
+}
+
+const NO_LAG = Object.fromEntries(BALLS.map((b) => [b, 0])) as Record<Ball, number>;
+/** Which ball hangs on which. */
+const LINK: Record<Ball, Ball | null> = { hips: null, chest: "hips", head: "chest", handL: "chest", handR: "chest", footL: "hips", footR: "hips" };
+
+function steps(from: Ball, to: Ball): number {
+  const up = (b: Ball): Ball[] => (LINK[b] ? [b, ...up(LINK[b]!)] : [b]);
+  const a = up(from);
+  const c = up(to);
+  const shared = a.find((x) => c.includes(x))!;
+  return a.indexOf(shared) + c.indexOf(shared);
+}
+
+/** How late each ball runs, in seconds. Feet carry the weight, so they are nearly on time. */
+export function lags(b: Beat, overlap: number): Record<Ball, number> {
+  const link = 0.045 * overlap * b.secondary.amount * (0.7 + 0.6 * b.weight);
+  const out = { ...NO_LAG };
+  for (const x of BALLS) out[x] = steps(b.driver, x) * link * (x === "footL" || x === "footR" ? 0.15 : 1);
+  return out;
+}
+
+const toWorld = (p: Pose, H: number, yaw: number): Record<Ball, Vec3> => {
+  const off = {} as Record<Ball, Vec3>;
+  for (const b of BALLS) {
+    const v = rotY(p.balls[b], yaw);
+    off[b] = [v[0] * H, v[1] * H, v[2] * H];
+  }
+  return off;
+};
+
+interface NamedPose extends KeyPose {
+  pose: Pose;
+}
+
+/** The beat's key poses in time order, in character axes. */
+function keyPoses(b: Beat, m: Move, exaggerate: number, side: 1 | -1): NamedPose[] {
+  const ph = phases(b);
+  const when = (phase: Phase, at: number) =>
+    phase === "antic" ? at * ph.antic : phase === "settle" ? ph.antic + ph.action + at * ph.settle : ph.antic + ph.action * (at >= 1 ? 1 : spacingTime(b.spacing, at));
+  const fit = (p: Pose) => (m.sided && side < 0 ? mirror(p) : p);
+  const list: NamedPose[] = [];
+  if (b.keys?.length) {
+    b.keys.forEach((c, i) => list.push({ name: `c${i}`, phase: c.phase, t: when(c.phase, c.at), pose: { ...POSES.stand, balls: { ...POSES.stand.balls, ...c.balls } } }));
+  } else {
+    m.keys.forEach((c, i) => {
+      if (c.phase === "antic" && ph.antic < 0.03) return;
+      const amount = (c.amount ?? 1) * (c.byWeight ? 0.58 + 0.6 * b.weight : 1) * exaggerate;
+      list.push({ name: `k${i}`, phase: c.phase, t: when(c.phase, c.at), pose: mix(POSES.stand, fit(POSES[c.pose]), amount) });
+    });
+  }
+  if (!b.keys?.length || b.settle.pose) list.push({ name: "end", phase: "end", t: ph.dur, pose: fit(poseOf(b.settle.pose ?? m.end)) });
+  else list.push({ ...list.reduce((a, c) => (c.t >= a.t ? c : a)), name: "end", phase: "end", t: ph.dur });
+  list.sort((a, c) => a.t - c.t);
+  for (let i = 0; i < list.length; i++) {
+    list[i].t = Math.max(list[i].t, (i ? list[i - 1].t : 0) + 0.015);
+    const p = feel(list[i].pose, b.intent, b.feeling);
+    // A foot can lift but never sink into the ground.
+    if (p.balls.footL[1] < -0.02 || p.balls.footR[1] < -0.02) p.balls = { ...p.balls, footL: [p.balls.footL[0], Math.max(-0.02, p.balls.footL[1]), p.balls.footL[2]], footR: [p.balls.footR[0], Math.max(-0.02, p.balls.footR[1]), p.balls.footR[2]] };
+    list[i].pose = p;
+  }
+  return list;
+}
+
+const GAIT = {
+  walk: { step: 0.42, stance: 0.5, lift: 0.07, hips: 0.455, bob: -0.018, lean: 0.02, swing: 0.17, hand: 0.42, beat: 0.5 },
+  run: { step: 0.78, stance: 0.24, lift: 0.2, hips: 0.44, bob: 0.035, lean: 0.12, swing: 0.24, hand: 0.58, beat: 0.32 },
+  sneak: { step: 0.3, stance: 0.55, lift: 0.13, hips: 0.35, bob: -0.02, lean: 0.12, swing: 0.05, hand: 0.55, beat: 0.8 },
+} as const;
+
+function gaitSegment(b: Beat, m: Move, from: Raw, H: number, end: Pose, endYaw: number, extra: NamedPose[]): (t: number) => Raw {
+  const g = GAIT[m.gait!];
+  const ph = phases(b);
+  const L = Math.hypot(b.path.to[0], b.path.to[2]);
+  const n = Math.max(2, Math.round(L > 0.15 ? L / (g.step * H) : ph.action / g.beat));
+  const root = (s: number) => add(from.root, pathAt(b.path, clamp(s, 0, 1)));
+  const headingAt = (s: number) => {
+    if (L < 0.15) return from.yaw;
+    const a = root(clamp(s - 0.02, 0, 1));
+    const c = root(clamp(s + 0.02, 0, 1));
+    return nearest(Math.atan2(c[0] - a[0], c[2] - a[2]) / RAD, from.yaw);
+  };
+  const wind = extra.find((k) => k.phase === "antic");
+  const windOff = wind && toWorld(wind.pose, H, headingAt(0));
+  const endOff = toWorld(end, H, endYaw);
+  const turnIn = Math.max(0.12, ph.antic);
+  return (t) => {
+    const s = spacingAt(b.spacing, (t - ph.antic) / ph.action);
+    const phi = s * n;
+    const heading = headingAt(s);
+    const out = clamp((t - ph.antic - ph.action) / Math.max(0.05, ph.settle), 0, 1);
+    const yaw = from.yaw + (heading - from.yaw) * smooth(t / turnIn) + (endYaw - heading) * smooth(out);
+    const r = root(s);
+    const ahead = Math.cos(Math.PI * phi);
+    const energy = smooth(t < ph.antic ? 0 : Math.min(1, phi * 1.5, (n - phi) * 1.5));
+    const walk: Pose = feel(
+      {
+        balls: {
+          hips: [0, g.hips - g.bob * -Math.cos(2 * Math.PI * phi) * energy, 0],
+          chest: [0, g.hips + 0.21, g.lean * (0.4 + 0.6 * energy)],
+          head: [0, g.hips + 0.42 - Math.abs(g.lean) * 0.2, g.lean * 1.5 * (0.4 + 0.6 * energy)],
+          handL: [0.21, g.hand, 0.04 + g.lean - g.swing * ahead * energy],
+          handR: [-0.21, g.hand, 0.04 + g.lean + g.swing * ahead * energy],
+          footL: [0, 0, 0],
+          footR: [0, 0, 0],
+        },
+        twist: -12 * ahead * energy,
+        look: [0, 0],
+      },
+      b.intent,
+      b.feeling,
+    );
+    const off = toWorld(walk, H, yaw);
+    for (const [foot, first, x] of [["footL", 0, 0.075], ["footR", 1, -0.075]] as const) {
+      // Planted for a stretch around the moment the body passes over it, then swung to the next print.
+      const j = Math.floor((phi - first - 0.5 + g.stance) / 2) * 2 + first;
+      const leave = j + 0.5 + g.stance;
+      const w = clamp((phi - leave) / (2 - 2 * g.stance), 0, 1);
+      const a = clamp(j + 0.5, 0, n);
+      const c = clamp(j + 2.5, 0, n);
+      const at = L > 0.15 ? sub(root((a + (c - a) * smooth(w)) / n), r) : ([0, 0, 0] as Vec3);
+      const lift = g.lift * H * Math.sin(Math.PI * w) * (L > 0.15 ? Math.min(1, (c - a) / 2 + 0.15) : 1);
+      off[foot] = add(add(at, rotY([x * H, 0, 0], yaw)), [0, 0.03 * H + lift, 0]);
+    }
+    // In from the pose before, out into the pose after.
+    const k = smooth(t / Math.max(0.14, ph.antic + 0.06));
+    for (const x of BALLS) {
+      let v = off[x];
+      if (windOff && t < ph.antic + 0.25) v = lerp3(v, windOff[x], 0.9 * smooth(t / (ph.antic * 0.8)) * (1 - smooth((t - ph.antic * 0.8) / (ph.antic * 0.2 + 0.25))));
+      off[x] = lerp3(lerp3(from.off[x], v, k), endOff[x], smooth(out));
+    }
+    // A stop carries on through the chest, then rocks back.
+    if (out > 0) {
+      const push = Math.sin(Math.PI * Math.min(1, out * 1.6)) * (m.gait === "run" ? 0.1 : 0.03) * H * (1 - out);
+      const f = rotY([0, 0, push], heading);
+      off.chest = add(off.chest, f);
+      off.head = add(off.head, f, 1.4);
+    }
+    return { root: r, yaw, twist: walk.twist * (1 - out) + end.twist * out, look: [0, 0], off };
+  };
+}
+
+function bodySegment(b: Beat, from: Raw, el: AnimElement, exaggerate: number, keysOut: Map<string, KeyPose[]>): (t: number) => Raw {
+  const m = moveOf(b.move);
+  const H = el.height;
+  const ph = phases(b);
+  // Its left or right: decided by the way it faces once the turn is done.
+  const endYaw = b.turn === undefined ? undefined : nearest(b.turn, from.yaw);
+  const face = endYaw ?? from.yaw;
+  const across = rotY([1, 0, 0], face);
+  const side: 1 | -1 = b.path.to[0] * across[0] + b.path.to[2] * across[2] < 0 ? -1 : 1;
+  const list = keyPoses(b, m, exaggerate, side);
+  keysOut.set(b.id, list.map(({ name, t, phase }) => ({ name, t, phase })));
+  if (m.gait && !b.keys?.length) {
+    const L = Math.hypot(b.path.to[0], b.path.to[2]);
+    const last = pathAt(b.path, 0.98);
+    const heading = L > 0.15 ? Math.atan2(b.path.to[0] - last[0], b.path.to[2] - last[2]) / RAD : from.yaw;
+    return gaitSegment(b, m, from, H, list.at(-1)!.pose, endYaw ?? nearest(heading, from.yaw), list);
+  }
+  const turnBy = m.turnBy ?? 0.8;
+  const yawAt = (t: number) => (endYaw === undefined ? from.yaw : from.yaw + (endYaw - from.yaw) * smooth((t - ph.antic) / Math.max(0.02, ph.action * turnBy)));
+  const ts = [0, ...list.map((x) => x.t)];
+  const yaws = [from.yaw, ...list.map((x) => yawAt(x.t + 0.001))];
+  const offs = [from.off, ...list.map((x, i) => {
+    const w = toWorld(x.pose, H, yaws[i + 1]);
+    const e = b.edits?.[x.name];
+    if (e) for (const ball of BALLS) if (e[ball]) w[ball] = add(w[ball], e[ball]!);
+    return w;
+  })];
+  const f = Object.fromEntries(BALLS.map((x) => [x, curve3(ts, offs.map((o) => o[x]))])) as Record<Ball, (t: number) => Vec3>;
+  const twist = curve(ts, [from.twist, ...list.map((x) => x.pose.twist)]);
+  const lookY = curve(ts, [from.look[0], ...list.map((x) => x.pose.look[0])]);
+  const lookP = curve(ts, [from.look[1], ...list.map((x) => x.pose.look[1])]);
+  const yaw = curve(ts, yaws);
+  return (t) => {
+    const s = spacingAt(b.spacing, (t - ph.antic) / ph.action);
+    const off = {} as Record<Ball, Vec3>;
+    for (const x of BALLS) off[x] = f[x](t);
+    return { root: add(from.root, pathAt(b.path, t < ph.antic ? 0 : s)), yaw: yaw(t), twist: twist(t), look: [lookY(t), lookP(t)], off };
+  };
+}
+
+function overlay(b: Beat, m: Move, exaggerate: number, keysOut: Map<string, KeyPose[]>): Overlay {
+  const ph = phases(b);
+  const list = keyPoses(b, m, exaggerate, 1);
+  keysOut.set(b.id, list.map(({ name, t, phase }) => ({ name, t, phase })));
+  const ts = list.map((x) => x.t);
+  const balls: Ball[] = m.region === "head" ? ["head"] : ["handL", "handR"];
+  // Waving is one-handed: a hand that rests in every key is left to the body.
+  const used = balls.filter((x) => x === "head" || list.some((l) => dist(l.pose.balls[x], POSES.stand.balls[x]) > 0.09));
+  const f = used.map((x) => [x, curve3(ts, list.map((l) => sub(l.pose.balls[x], l.pose.balls.chest)))] as const);
+  const lookY = curve(ts, list.map((x) => x.pose.look[0]));
+  const lookP = curve(ts, list.map((x) => x.pose.look[1]));
+  const fadeIn = clamp(ph.antic, 0.08, 0.25);
+  const fadeOut = clamp(ph.settle, 0.1, 0.35);
+  return {
+    t0: b.start,
+    t1: b.start + ph.dur,
+    beat: b,
+    region: m.region === "head" ? "head" : "arms",
+    at: (t) => ({ balls: Object.fromEntries(f.map(([x, g]) => [x, g(t)])), look: [lookY(t), lookP(t)] }),
+    weight: (t) => Math.min(smooth(t / fadeIn), smooth((ph.dur - t) / fadeOut)),
+  };
+}
+
+const rest = (pos: Vec3, facing: number, poseId: string | undefined, H: number): Raw => {
+  const p = poseOf(poseId);
+  return { root: pos, yaw: facing, twist: p.twist, look: p.look, off: toWorld(p, H, facing) };
+};
+/** A held pose lands on its own last frame, whatever the beat was doing. */
+const rawAt = (segs: Segment[], t: number): { raw: Raw; seg: Segment; index: number } => {
+  let lo = 0;
+  let hi = segs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (segs[mid].t0 <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  const seg = segs[lo];
+  return { raw: seg.at(clamp(t - seg.t0, 0, seg.t1 - seg.t0)), seg, index: lo };
+};
+
+/** Shots that place this element, as moments it is put somewhere new. */
+const marksOf = (doc: AnimDoc, id: string) => doc.shots.filter((s) => s.marks[id]).map((s) => ({ t: s.start, ...s.marks[id] }));
+
+function compileCharacter(doc: AnimDoc, el: AnimElement, keys: Map<string, KeyPose[]>): CharTrack {
+  const style = STYLES[doc.style];
+  const mine = doc.beats.filter((b) => b.el === el.id).sort((a, b) => a.start - b.start);
+  const segs: Segment[] = [];
+  const first = rest(el.pos, el.facing, el.pose, el.height);
+  segs.push({ t0: -1e9, t1: -1e9, at: () => first, lag: NO_LAG });
+  const impacts: CharTrack["impacts"] = [];
+  const overlays: Overlay[] = [];
+  const events = [...marksOf(doc, el.id).map((m) => ({ t: m.t, mark: m, beat: undefined })), ...mine.map((b) => ({ t: b.start, beat: b, mark: undefined }))].sort((a, b) => a.t - b.t || (a.mark ? -1 : 1));
+  for (const e of events) {
+    if (e.mark) {
+      const r = rest(e.mark.pos, e.mark.facing, e.mark.pose ?? el.pose, el.height);
+      segs.push({ t0: e.t, t1: e.t, at: () => r, lag: NO_LAG });
+      continue;
+    }
+    const b = e.beat!;
+    const m = moveOf(b.move);
+    if ((m.region === "arms" || m.region === "head") && !b.keys?.length) {
+      overlays.push(overlay(b, m, style.exaggerate, keys));
+      continue;
+    }
+    const from = rawAt(segs, b.start).raw;
+    const ph = phases(b);
+    segs.push({ t0: b.start, t1: b.start + ph.dur, beat: b, at: bodySegment(b, from, el, style.exaggerate, keys), lag: lags(b, style.overlap) });
+    if (m.impact) impacts.push({ t: b.start + ph.antic + ph.action, strength: m.impact * (0.6 + 0.6 * b.weight) });
+  }
+  return { kind: "character", el, segs, overlays, impacts };
+}
+
+/** Where a held prop sits: resting on top of the ball that holds it. */
+const HOLD_LIFT = 0.06;
+function heldAt(c: Compiled, a: Attach, el: AnimElement, t: number): Vec3 {
+  const h = c.tracks.get(a.to);
+  if (!h) return el.pos;
+  if (h.kind === "prop") return add(propAt(c, a.to, t).p, [0, (h.el.size[1] + el.size[1]) / 2, 0]);
+  return add(ballAt(c, a.to, a.ball, t), [0, HOLD_LIFT * h.el.height * 0.8 + el.size[1] * 0.38, 0]);
+}
+
+function compileProp(c: Compiled, el: AnimElement): PropTrack {
+  const doc = c.doc;
+  const track: PropTrack = { kind: "prop", el, segs: [], impacts: [] };
+  c.tracks.set(el.id, track);
+  const lift = el.shape === "tree" ? 0 : el.size[1] / 2;
+  const segs = track.segs;
+  const place = (p: Vec3) => () => ({ p, spin: 0 });
+  segs.push(el.attach ? { t0: -1e9, t1: -1e9, attach: el.attach } : { t0: -1e9, t1: -1e9, at: place(add(el.pos, [0, lift, 0])) });
+  const events = [...marksOf(doc, el.id).map((m) => ({ t: m.t, mark: m, beat: undefined })), ...doc.beats.filter((b) => b.el === el.id).map((b) => ({ t: b.start, beat: b, mark: undefined }))].sort((a, b) => a.t - b.t || (a.mark ? -1 : 1));
+  for (const e of events) {
+    if (e.mark) {
+      segs.push({ t0: e.t, t1: e.t, at: place(add(e.mark.pos, [0, lift, 0])) });
+      continue;
+    }
+    const b = e.beat!;
+    const ph = phases(b);
+    const from = propAt(c, el.id, b.start);
+    const land = b.start + ph.antic + ph.action;
+    const to = b.catchBy ? sub(heldAt(c, b.catchBy, el, land), from.p) : b.path.to;
+    const path = { ...b.path, to, shape: b.catchBy && b.path.shape === "none" ? ("arc" as const) : b.path.shape };
+    if (path.shape === "bounce") from.p = [from.p[0], from.p[1] - path.height, from.p[2]];
+    const flat = Math.hypot(to[0], to[2]);
+    const turns = b.move === "prop-roll" || b.move === "prop-bounce" ? flat / Math.max(0.05, el.size[1] / 2) : b.catchBy ? Math.PI * 1.5 : 0;
+    const back = b.path.shape === "none" ? 0 : -0.04 * Math.min(1, flat);
+    segs.push({
+      t0: b.start,
+      t1: land,
+      beat: b,
+      at: (t) => {
+        const s = t < ph.antic ? 0 : spacingAt(b.spacing, (t - ph.antic) / ph.action);
+        const p = add(from.p, pathAt(path, s));
+        const wind = ph.antic > 0.03 && t < ph.antic ? Math.sin((Math.PI * t) / ph.antic) * back : 0;
+        return { p: flat ? add(p, [to[0] / flat, 0, to[2] / flat], wind) : p, spin: from.spin + turns * s };
+      },
+    });
+    if (b.catchBy) segs.push({ t0: land, t1: land, attach: b.catchBy });
+    if (moveOf(b.move).impact) track.impacts.push(...bounceTimes().map((u, i) => ({ t: b.start + ph.antic + u * ph.action, strength: 0.8 * 0.6 ** i })));
+  }
+  return track;
+}
+function bounceTimes(hops = 4): number[] {
+  const T = Array.from({ length: hops }, (_, i) => (i === 0 ? 1 : 2 * Math.sqrt(0.55 ** i)));
+  const all = T.reduce((a, b) => a + b, 0);
+  let t = 0;
+  return T.map((x) => (t += x) / all);
+}
+
+export function compile(doc: AnimDoc): Compiled {
+  const c: Compiled = { doc, tracks: new Map(), keys: new Map() };
+  for (const el of doc.elements) if (el.kind === "character") c.tracks.set(el.id, compileCharacter(doc, el, c.keys));
+  for (const el of doc.elements) if (el.kind === "prop") compileProp(c, el);
+  return c;
+}
+
+/* ───────────── evaluate ───────────── */
+
+export interface BallState {
+  p: Vec3;
+  /** Direction of travel (unit) and how much longer the ball is along it (1 = round). */
+  dir: Vec3;
+  stretch: number;
+  /** Height against its round height (1 = round); it widens to keep its volume. */
+  squash: number;
+}
+export interface BodyState {
+  balls: Record<Ball, BallState>;
+  root: Vec3;
+  yaw: number;
+  /** Facing of the shoulders and the head, degrees. */
+  chestYaw: number;
+  headYaw: number;
+  headPitch: number;
+  height: number;
+  beat?: Beat;
+}
+
+const breathe = (ball: Ball, t: number, H: number) => (ball === "chest" ? 0.006 : ball === "head" ? 0.009 : ball === "handL" || ball === "handR" ? 0.007 : ball === "hips" ? 0.003 : 0) * H * Math.sin(t * 2.1);
+
+/** One ball with overlays, at its own (late) time. World metres. */
+function ballRaw(tr: CharTrack, ball: Ball, t: number): Vec3 {
+  const { raw, seg } = rawAt(tr.segs, t);
+  const H = tr.el.height;
+  let p = add(raw.root, raw.off[ball]);
+  const chest = add(raw.root, raw.off.chest);
+  for (const o of tr.overlays) {
+    if (t < o.t0 || t > o.t1) continue;
+    const v = o.at(t - o.t0).balls[ball];
+    if (!v) continue;
+    const w = rotY(v, raw.yaw);
+    p = lerp3(p, add(chest, w, H), o.weight(t - o.t0));
+  }
+  const calm = smooth((t - seg.t1) / 0.6);
+  if (calm > 0) p = add(p, [0, breathe(ball, t, H) * calm, 0]);
+  const f = seg.beat && t < seg.t1 ? FEEL[seg.beat.intent] : undefined;
+  if (f && ball !== "footL" && ball !== "footR") {
+    const k = seg.beat!.feeling * H;
+    if (f.shake) p = add(p, [Math.sin(t * 61 + BALLS.indexOf(ball)) * f.shake * k * 0.5, Math.sin(t * 47) * f.shake * k * 0.4, 0]);
+    if (f.bounce) p = add(p, [0, Math.abs(Math.sin(t * 7)) * f.bounce * k * smooth((seg.t1 - t) / 0.2) * smooth((t - seg.t0) / 0.2), 0]);
+  }
+  return p;
+}
+
+/** How late a ball runs now. Slides from one beat's lag to the next, and never reaches back past a cut. */
+function lagAt(tr: CharTrack, ball: Ball, t: number): number {
+  const { seg, index } = rawAt(tr.segs, t);
+  const before = index > 0 ? tr.segs[index - 1].lag[ball] : 0;
+  const lag = before + (seg.lag[ball] - before) * smooth((t - seg.t0) / 0.15);
+  if (!seg.beat) return 0;
+  for (let i = index; i >= 0; i--) if (!tr.segs[i].beat) return Math.max(0, Math.min(lag, i === 0 ? lag : t - tr.segs[i].t0));
+  return lag;
+}
+
+export function ballAt(c: Compiled, id: string, ball: Ball, t: number): Vec3 {
+  const tr = c.tracks.get(id);
+  if (!tr || tr.kind !== "character") return [0, 0, 0];
+  return ballRaw(tr, ball, t - lagAt(tr, ball, t));
+}
+
+/** Seconds since the last cut that placed this element, so nothing trails across it. */
+function sinceCut(segs: { t0: number; beat?: Beat; attach?: Attach }[], t: number): number {
+  let cut = -1e9;
+  for (const s of segs) if (s.t0 <= t && !s.beat && !s.attach) cut = s.t0;
+  return t - cut;
+}
+
+const ring = (impacts: { t: number; strength: number }[], t: number) => {
+  let q = 0;
+  for (const i of impacts) {
+    const x = t - i.t;
+    if (x >= 0 && x < 0.7) q += i.strength * Math.exp(-x / 0.1) * Math.cos(x * 16);
+  }
+  return q;
+};
+
+export function bodyAt(c: Compiled, id: string, t: number): BodyState | null {
+  const tr = c.tracks.get(id);
+  if (!tr || tr.kind !== "character") return null;
+  const style = STYLES[c.doc.style];
+  const H = tr.el.height;
+  const { raw, seg } = rawAt(tr.segs, t);
+  const loose = seg.beat ? 1.15 - 0.5 * seg.beat.weight : 0.8;
+  const dt = Math.min(1 / 48, Math.max(0, sinceCut(tr.segs, t)));
+  const balls = {} as Record<Ball, BallState>;
+  for (const b of BALLS) {
+    const p = ballAt(c, id, b, t);
+    const q = dt > 1e-3 ? ballAt(c, id, b, t - dt) : p;
+    const v = sub(p, q);
+    const len = Math.hypot(...v);
+    const speed = dt > 1e-3 ? len / dt / H : 0;
+    const share = b === "hips" ? 1 : b === "chest" ? 0.8 : b === "head" ? 0.55 : 0.7;
+    const stretch = 1 + clamp((speed - 0.6) * 0.055 * style.squash * loose, 0, 0.45) * share;
+    balls[b] = { p, dir: len > 1e-6 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 1, 0], stretch, squash: 1 };
+  }
+  const floor = Math.min(balls.footL.p[1], balls.footR.p[1]);
+  const fold = clamp(1 - (balls.hips.p[1] - floor) / (0.44 * H), 0, 1);
+  for (const b of BALLS) {
+    const share = b === "hips" ? 0.34 : b === "chest" ? 0.22 : b === "head" ? 0.12 : 0.1;
+    const late = b === "chest" ? 0.03 : b === "head" ? 0.06 : 0;
+    const press = b === "hips" ? fold * 0.2 : b === "chest" ? fold * 0.1 : 0;
+    balls[b].squash = clamp(1 - (ring(tr.impacts, t - late) * share + press) * style.squash, 0.5, 1.4);
+  }
+  let look = raw.look;
+  for (const o of tr.overlays) {
+    if (o.region !== "head" || t < o.t0 || t > o.t1) continue;
+    const w = o.weight(t - o.t0);
+    const l = o.at(t - o.t0).look;
+    look = [look[0] + (l[0] - look[0]) * w, look[1] + (l[1] - look[1]) * w];
+  }
+  // The head looks a little ahead of the turn, the shoulders arrive a little after it.
+  const ahead = rawAt(tr.segs, t + 0.04).raw.yaw;
+  const behind = rawAt(tr.segs, t - Math.min(0.05, dt * 2.4)).raw.yaw;
+  const cut = Math.abs(ahead - raw.yaw) > 60;
+  return { balls, root: raw.root, yaw: raw.yaw, chestYaw: behind + raw.twist, headYaw: (cut ? raw.yaw : ahead) + raw.twist * 0.3 + look[0], headPitch: look[1], height: H, beat: t < seg.t1 ? seg.beat : undefined };
+}
+
+export function propAt(c: Compiled, id: string, t: number): { p: Vec3; spin: number; squash: number; held: boolean } {
+  const tr = c.tracks.get(id);
+  if (!tr || tr.kind !== "prop") return { p: [0, 0, 0], spin: 0, squash: 1, held: false };
+  let seg = tr.segs[0];
+  for (const s of tr.segs) if (s.t0 <= t) seg = s;
+  if (seg.attach) return { p: heldAt(c, seg.attach, tr.el, t), spin: 0, squash: 1, held: true };
+  const s = seg.at!(clamp(t - seg.t0, 0, seg.t1 - seg.t0));
+  return { ...s, squash: clamp(1 - ring(tr.impacts, t) * 0.3 * STYLES[c.doc.style].squash, 0.55, 1.35), held: false };
+}
+
+/** The middle of anything, for cameras and labels. */
+export function centreAt(c: Compiled, id: string, t: number): Vec3 {
+  const tr = c.tracks.get(id);
+  if (!tr) return [0, 0, 0];
+  return tr.kind === "character" ? ballAt(c, id, "hips", t) : propAt(c, id, t).p;
+}
+
+/**
+ * A loose end following `anchor`: where a damped spring with this swing (Hz) would have it now. Worked out
+ * from the last moments of the anchor, not simulated, so jumping about the timeline gives the same answer.
+ */
+export function trail(anchor: (t: number) => Vec3, t: number, hz: number, damping = 0.35, since = 1e9): Vec3 {
+  const w = 2 * Math.PI * hz;
+  const wd = w * Math.sqrt(1 - damping * damping);
+  const span = 4 / (damping * w);
+  const n = 14;
+  let sum = 0;
+  const out: Vec3 = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const x = ((i + 0.5) / n) * span;
+    const k = Math.exp(-damping * w * x) * Math.sin(wd * x);
+    const p = anchor(t - Math.min(x, since));
+    sum += k;
+    out[0] += p[0] * k;
+    out[1] += p[1] * k;
+    out[2] += p[2] * k;
+  }
+  return [out[0] / sum, out[1] / sum, out[2] / sum];
+}
+export const cutAge = (c: Compiled, id: string, t: number) => {
+  const tr = c.tracks.get(id);
+  return tr ? Math.max(0, sinceCut(tr.segs, t)) : 0;
+};
+
+/* ───────────── limbs ───────────── */
+
+/** The bend of a two-part limb. It stretches when the target is out of reach, as a cartoon limb does. */
+export function bend(a: Vec3, b: Vec3, upper: number, lower: number, hint: Vec3): Vec3 {
+  const d = sub(b, a);
+  const L = Math.max(1e-4, Math.hypot(...d));
+  const u: Vec3 = [d[0] / L, d[1] / L, d[2] / L];
+  if (L >= upper + lower) return add(a, u, (L * upper) / (upper + lower));
+  const x = clamp((upper * upper - lower * lower + L * L) / (2 * L), -upper, upper);
+  const y = Math.sqrt(Math.max(0, upper * upper - x * x));
+  const dot = hint[0] * u[0] + hint[1] * u[1] + hint[2] * u[2];
+  let n: Vec3 = [hint[0] - u[0] * dot, hint[1] - u[1] * dot, hint[2] - u[2] * dot];
+  let nl = Math.hypot(...n);
+  if (nl < 1e-3) {
+    n = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    nl = 1;
+  }
+  return add(add(a, u, x), [n[0] / nl, n[1] / nl, n[2] / nl], y);
+}
+
+export interface Limbs {
+  shoulderL: Vec3;
+  shoulderR: Vec3;
+  elbowL: Vec3;
+  elbowR: Vec3;
+  hipL: Vec3;
+  hipR: Vec3;
+  kneeL: Vec3;
+  kneeR: Vec3;
+}
+export function limbs(s: BodyState, wide = 1): Limbs {
+  const H = s.height;
+  const { chest, hips, handL, handR, footL, footR } = s.balls;
+  const sh = (side: 1 | -1) => add(chest.p, rotY([side * 0.118 * wide, 0.04, 0], s.chestYaw), H);
+  const hp = (side: 1 | -1) => add(hips.p, rotY([side * 0.07 * wide, -0.03, 0], s.yaw), H);
+  const shoulderL = sh(1);
+  const shoulderR = sh(-1);
+  const hipL = hp(1);
+  const hipR = hp(-1);
+  const elbow = (side: 1 | -1) => rotY([side * 0.55, -0.45, -0.7], s.chestYaw);
+  const knee = (side: 1 | -1) => rotY([side * 0.35, 0.15, 1], s.yaw);
+  return {
+    shoulderL,
+    shoulderR,
+    hipL,
+    hipR,
+    elbowL: bend(shoulderL, handL.p, 0.2 * H, 0.2 * H, elbow(1)),
+    elbowR: bend(shoulderR, handR.p, 0.2 * H, 0.2 * H, elbow(-1)),
+    kneeL: bend(hipL, footL.p, 0.23 * H, 0.22 * H, knee(1)),
+    kneeR: bend(hipR, footR.p, 0.23 * H, 0.22 * H, knee(-1)),
+  };
+}

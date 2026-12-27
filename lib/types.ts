@@ -1,6 +1,7 @@
 // Frontyr project model. One project = one JSON document, so it can be stored as a single
 // row (jsonb) and synced cheaply. Every stage reads from and writes to this shape.
 import { z } from "zod";
+import type { AnimDoc } from "./beats/types";
 
 export const VIDEO_TYPES = [
   { id: "story", label: "Story", blurb: "Characters, scenes, a beginning-middle-end.", available: true },
@@ -759,8 +760,10 @@ export interface Project {
   environments: Environment[];
   timeline: Timeline;
   render: RenderSettings;
-  /** "scenes": the animatic is AI-written code per beat. Missing on older projects, which keep the block timeline. */
-  engine?: "scenes";
+  /** "scenes": the animatic is AI-written code per beat. "beats": the animation editor. Missing on older projects, which keep the block timeline. */
+  engine?: "scenes" | "beats";
+  /** "beats": the animation editor's document (lib/beats/types.ts). */
+  anim?: AnimDoc;
   /** Educational projects: what the viewer should be able to do afterwards. */
   goal?: string;
   /** The director's breakdown, in film order. */

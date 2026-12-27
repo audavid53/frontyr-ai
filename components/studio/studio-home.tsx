@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Cube, FilmSlate, Flask, Plus, SignOut, Trash } from "@phosphor-icons/react";
+import { Cube, FilmSlate, Flask, PersonSimpleRun, Plus, SignOut, Trash } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -12,6 +12,8 @@ import { useProjects } from "@/lib/store";
 import { useMe } from "@/lib/use-me";
 import { PaymentReturn } from "./top-up";
 import { isSample, refreshedSample, SAMPLES } from "@/lib/sample-registry";
+import { PALM_SAMPLE_ID } from "@/lib/beats/sample-palm";
+import { blankAnimation } from "@/lib/beats/project";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
 import { pullRemoteProjects } from "@/lib/sync";
@@ -31,6 +33,12 @@ export function StudioHome() {
     const fresh = refreshedSample(id, projects[id]);
     if (fresh) put(fresh);
     router.push(`/studio/${id}`);
+  };
+
+  const newAnimation = () => {
+    const p = blankAnimation();
+    put(p);
+    router.push(`/studio/${p.id}`);
   };
 
   const signOut = async () => {
@@ -68,8 +76,8 @@ export function StudioHome() {
       <div className="mt-5 space-y-2.5">
         {SAMPLES.map((sm, i) => (
           <button key={sm.id} onClick={() => openSample(sm.id)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: i === 0 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#b4e05a,#4e9a1a)" }}>
-              {i === 0 ? <Cube weight="fill" className="size-7 text-white" /> : <Flask weight="fill" className="size-7 text-white" />}
+            <span className="grid size-14 place-items-center rounded-2xl" style={{ background: sm.id === PALM_SAMPLE_ID ? "linear-gradient(160deg,#ffb27a,#e4532f)" : i === 1 ? "linear-gradient(160deg,#d4d7db,#6b7075)" : "linear-gradient(160deg,#b4e05a,#4e9a1a)" }}>
+              {sm.id === PALM_SAMPLE_ID ? <PersonSimpleRun weight="fill" className="size-7 text-white" /> : i === 1 ? <Cube weight="fill" className="size-7 text-white" /> : <Flask weight="fill" className="size-7 text-white" />}
             </span>
             <span className="flex-1">
               <span className="flex items-center gap-2 text-[15px] font-bold">
@@ -102,12 +110,12 @@ export function StudioHome() {
                     <span className="min-w-0">
                       <span className="block truncate text-[15px] font-bold">{p.title}</span>
                       <span className="mt-1 flex items-center gap-1.5">
-                        <Badge>{PHASES[phase]?.label}</Badge>
+                        <Badge>{p.engine === "beats" ? "Animation" : PHASES[phase]?.label}</Badge>
                         <span className="text-[11px] text-muted-foreground">
                           {p.aspect} · {p.type}
                         </span>
                       </span>
-                      <span className="mt-1.5 flex gap-1">
+                      <span className={p.engine === "beats" ? "hidden" : "mt-1.5 flex gap-1"}>
                         {PHASES.map((x, i) => (
                           <span key={x.id} className="h-1 w-6 rounded-full" style={{ background: i <= phase ? "var(--brand-500)" : "var(--brand-100)" }} />
                         ))}
@@ -134,9 +142,14 @@ export function StudioHome() {
       )}
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
-        <Button variant="primary" size="lg" className="w-full" onClick={() => router.push("/studio/new")}>
-          <Plus weight="bold" /> New project
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="primary" size="lg" className="flex-1" disabled={!hydrated} onClick={newAnimation}>
+            <Plus weight="bold" /> New animation
+          </Button>
+          <Button size="lg" onClick={() => router.push("/studio/new")}>
+            From an idea
+          </Button>
+        </div>
       </div>
     </div>
   );
