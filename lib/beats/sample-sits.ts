@@ -37,7 +37,7 @@ const TURNS: Turn[] = [
   {
     id: "helper", name: "Helper", look: { height: 1.95, build: "stocky", hair: "none", cloth: "none", color: "#f4f1ea", manner: "gentle" }, says: "sits",
     seat: { name: "Small chair", size: [0.44, 0.42, 0.42], back: 0.86, color: "#d98f4e" },
-    shot: { size: "full", rule: "centre", facing: 30, move: { id: "push-in", amount: 0.6 } },
+    shot: { size: "full", rule: "centre", facing: 30, move: { id: "push-in", amount: 0.2 } },
     next: {
       label: "Does not fit", text: "It does not fit. It gets up again.", words: { ready: "Shifts to one side and waits.", action: "Tries the other side, then rises as slowly as it sat.", rest: "Looks back at the chair with a small tilt of the head." }, split: { ready: 0.7, settle: 1.3 }, face: { eyes: "open", mouth: "flat" },
       steps: (S, F) => [
