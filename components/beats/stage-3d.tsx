@@ -1,0 +1,393 @@
+"use client";
+/* eslint-disable react-hooks/immutability -- the camera and meshes are three.js objects driven imperatively in useFrame (idiomatic R3F). */
+// The picture: everything on stage at the current time, through the shot's camera or walking around it.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3 } from "three";
+import { PrimitiveMesh } from "@/components/three/primitive";
+import { shotCamera } from "@/lib/beats/compose";
+import { ballAt, bodyAt, centreAt, phases, propAt } from "@/lib/beats/engine";
+import { drawnAt, heldShot } from "@/lib/beats/make";
+import { PALM_SAMPLE_ID } from "@/lib/beats/sample-palm";
+import { palmAt } from "@/lib/beats/reference-palm";
+import { BALL_COLOR, docEnd, type AnimElement, type Ball } from "@/lib/beats/types";
+import { moveOf } from "@/lib/beats/moves";
+import type { Vec3 } from "@/lib/types";
+import { BallBody } from "./ball-body";
+import { useEditorApi, usePlayer, useView } from "./state";
+
+const DEG = Math.PI / 180;
+
+/** Runs the clock while playing, and draws a frame whenever the time moves. */
+function Clock() {
+  const invalidate = useThree((s) => s.invalidate);
+  const { doc } = useEditorApi();
+  useEffect(() => usePlayer.subscribe(() => invalidate()), [invalidate]);
+  useEffect(() => useView.subscribe(() => invalidate()), [invalidate]);
+  useEffect(() => invalidate(), [doc, invalidate]);
+  useFrame((_, dt) => {
+    const p = usePlayer.getState();
+    if (!p.playing) return;
+    const end = docEnd(doc);
+    const next = p.t + Math.min(dt, 0.1);
+    if (next < end) p.seek(next);
+    else if (p.loop && end > 0) p.seek(0);
+    else p.play(false);
+  }, -2);
+  return null;
+}
+
+function ShotCamera() {
+  const { compiled, doc, aspect } = useEditorApi();
+  const free = useView((s) => s.camera === "free");
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const was = useRef(free);
+  useFrame(() => {
+    if (free) {
+      if (!was.current) {
+        camera.fov = 40;
+        camera.updateProjectionMatrix();
+      }
+      was.current = true;
+      return;
+    }
+    was.current = false;
+    const t = usePlayer.getState().t;
+    const shot = heldShot(doc, t);
+    const cam = shot ? shotCamera(compiled, shot, t) : { pos: [0, 1.6, 7] as Vec3, target: [0, 0.95, 0] as Vec3, fov: 30 };
+    camera.position.set(...cam.pos);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(...cam.target);
+    camera.fov = cam.fov;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+  }, -1);
+  const t0 = useMemo(() => {
+    const shot = heldShot(doc, usePlayer.getState().t);
+    return shot?.camera.target ?? ([0, 0.9, 0] as Vec3);
+    // Where the free camera starts turning around: set once, when it is switched on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [free]);
+  return free ? <OrbitControls makeDefault target={t0} maxPolarAngle={Math.PI * 0.55} /> : null;
+}
+
+/** A palm: one smooth trunk that flares into its roots, ringed bark and a crown of bent leaves. */
+function Tree({ el }: { el: AnimElement }) {
+  const [w, h] = el.size;
+  const { trunk, leaf } = useMemo(() => {
+    const r = (y: number) => w * (0.46 - 0.16 * (y / h)) + w * 0.55 * Math.exp(-y / (w * 0.36));
+    const pts = Array.from({ length: 41 }, (_, i) => {
+      const y = h * (i / 40) ** 2;
+      return new Vector2(r(y), y);
+    });
+    const leaf = new SphereGeometry(1, 14, 8);
+    const p = leaf.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) + 1;
+      p.setXYZ(i, x, p.getY(i) * 0.05 + 0.34 * x - 0.3 * x * x, p.getZ(i) * 0.16 * (1 - 0.3 * x));
+    }
+    leaf.computeVertexNormals();
+    return { trunk: new LatheGeometry(pts, 28), leaf };
+  }, [w, h]);
+  useEffect(
+    () => () => {
+      trunk.dispose();
+      leaf.dispose();
+    },
+    [trunk, leaf],
+  );
+  const rings = Array.from({ length: Math.min(26, Math.floor(h / 0.36)) }, (_, i) => 0.7 + i * 0.36).filter((y) => y < h - 0.2);
+  const size = Math.max(1.1, h * 0.16);
+  return (
+    <group>
+      <mesh geometry={trunk} castShadow receiveShadow>
+        <meshStandardMaterial color={el.color} roughness={0.92} />
+      </mesh>
+      {rings.map((y) => (
+        <mesh key={y} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.55]}>
+          <torusGeometry args={[w * (0.46 - 0.16 * (y / h)) + w * 0.55 * Math.exp(-y / (w * 0.36)), w * 0.014, 6, 28]} />
+          <meshStandardMaterial color={el.color} roughness={1} />
+        </mesh>
+      ))}
+      {Array.from({ length: 8 }, (_, i) => (
+        <mesh key={i} geometry={leaf} position={[0, h, 0]} rotation={[0, (i / 8) * Math.PI * 2, 0]} scale={size * (i % 2 ? 1 : 0.86)} castShadow>
+          <meshStandardMaterial color={i % 2 ? "#5f9a3a" : "#77ad45"} roughness={0.85} side={DoubleSide} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Prop({ el, selected, onSelect, onDown }: { el: AnimElement; selected: boolean; onSelect: () => void; onDown: (e: ThreeEvent<PointerEvent>) => void }) {
+  const { compiled, doc } = useEditorApi();
+  const ref = useRef<Group>(null);
+  useFrame(() => {
+    const g = ref.current;
+    if (!g) return;
+    const s = propAt(compiled, el.id, drawnAt(doc, usePlayer.getState().t));
+    g.position.set(...s.p);
+    g.rotation.set(0, el.facing * DEG, -s.spin);
+    const w = 1 / Math.sqrt(s.squash);
+    g.scale.set(w, s.squash, w);
+  });
+  return (
+    <group
+      ref={ref}
+      onPointerDown={onDown}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+    >
+      {el.shape === "tree" ? <Tree el={el} /> : <PrimitiveMesh shape={el.shape} color={el.color} selected={selected} scale={el.shape === "plane" ? [el.size[0], el.size[1], 1] : el.size} />}
+    </group>
+  );
+}
+
+/** The arc each ball draws through the selected beat, with a dot on every frame: the spacing chart. */
+function Arcs() {
+  const { compiled, doc } = useEditorApi();
+  const { arcs, sel, ball } = useView();
+  const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+  const lines = useMemo(() => {
+    if (!arcs || !beat) return [];
+    const el = doc.elements.find((e) => e.id === beat.el);
+    if (!el) return [];
+    const dur = phases(beat).dur;
+    const n = Math.min(240, Math.max(6, Math.round(dur * 24)));
+    const balls: (Ball | null)[] = el.kind === "prop" ? [null] : ball ? [ball] : moveOf(beat.move).region === "arms" ? ["handL", "handR"] : ["hips", "head", "footL"];
+    return balls.map((b) => {
+      const pts = new Float32Array((n + 1) * 3);
+      for (let i = 0; i <= n; i++) pts.set(b ? ballAt(compiled, el.id, b, beat.start + (dur * i) / n) : centreAt(compiled, el.id, beat.start + (dur * i) / n), i * 3);
+      const g = new BufferGeometry();
+      g.setAttribute("position", new BufferAttribute(pts, 3));
+      return { key: b ?? "prop", g, color: b ? BALL_COLOR[b] : el.color };
+    });
+  }, [arcs, beat, ball, compiled, doc.elements]);
+  useEffect(() => () => lines.forEach((l) => l.g.dispose()), [lines]);
+  return lines.map((l) => (
+    <group key={l.key} renderOrder={10}>
+      <ArcLine geometry={l.g} color={l.color} />
+      <points geometry={l.g} renderOrder={11}>
+        <pointsMaterial color={l.color} size={7} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
+      </points>
+    </group>
+  ));
+}
+function ArcLine({ geometry, color }: { geometry: BufferGeometry; color: string }) {
+  return (
+    // @ts-expect-error -- in the canvas `line` is three's Line, which JSX types as the SVG element.
+    <line geometry={geometry} renderOrder={10}>
+      <lineBasicMaterial color={color} depthTest={false} transparent opacity={0.65} toneMapped={false} />
+    </line>
+  );
+}
+
+const RINGS = ["hips", "head", "handL", "handR", "footL", "footR", "nut"] as const;
+/** The measured balls of the lesson, as rings over the sample. */
+function Reference() {
+  const rings = useRef<Group>(null);
+  useFrame(({ camera }) => {
+    const at = palmAt(usePlayer.getState().t);
+    for (const [i, m] of (rings.current?.children ?? []).entries()) {
+      const p = at?.[RINGS[i]];
+      m.visible = !!p;
+      if (p) m.position.set(p[0], p[1], 0);
+      m.quaternion.copy(camera.quaternion);
+    }
+  });
+  return (
+    <group ref={rings}>
+      {RINGS.map((n) => (
+        <mesh key={n} renderOrder={20}>
+          <ringGeometry args={[0.095, 0.125, 28]} />
+          <meshBasicMaterial color={n === "nut" ? "#ffd400" : BALL_COLOR[n]} depthTest={false} transparent toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+const hit = new Vector3();
+const plane = new Plane();
+const ray = new Raycaster();
+const ndc = new Vector2();
+
+function World() {
+  const { doc, project, compiled, live, commit } = useEditorApi();
+  const view = useView();
+  const { camera, gl, controls } = useThree();
+  const env = project.environments.find((e) => e.id === doc.envId);
+  const dots = view.look === "dots";
+  const beat = view.sel?.kind === "beat" ? doc.beats.find((b) => b.id === view.sel!.id) : undefined;
+
+  /** Follow the pointer on a plane through `at`, from press to release. */
+  const drag = (e: ThreeEvent<PointerEvent>, at: Vec3, ground: boolean, move: (d: Vec3) => void) => {
+    e.stopPropagation();
+    if (ground) plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), new Vector3(...at));
+    else plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()).negate(), new Vector3(...at));
+    const p = plane.clone();
+    const from = (ev: { clientX: number; clientY: number }) => {
+      const r = gl.domElement.getBoundingClientRect();
+      ray.setFromCamera(ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+      return ray.ray.intersectPlane(p, hit)?.clone();
+    };
+    const first = from(e.nativeEvent);
+    if (!first) return;
+    const orbit = controls as unknown as { enabled: boolean } | null;
+    if (orbit) orbit.enabled = false;
+    usePlayer.getState().play(false);
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const q = from(ev);
+      if (!q) return;
+      const d: Vec3 = [q.x - first.x, q.y - first.y, q.z - first.z];
+      if (!moved && Math.hypot(...d) < 0.03) return;
+      moved = true;
+      move(d);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (orbit) orbit.enabled = true;
+      if (moved) commit();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  /** Drag a ball: the nearest key pose of the selected beat takes the change. */
+  const onBall = (el: AnimElement) => (ball: Ball, e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0) return;
+    if (view.look === "body" || beat?.el !== el.id || moveOf(beat.move).gait || moveOf(beat.move).region !== "body") {
+      if (view.sel?.kind === "element" && view.sel.id === el.id) onBase(el)(e);
+      else if (view.look !== "body") view.set({ ball });
+      return;
+    }
+    view.set({ ball });
+    const t = usePlayer.getState().t - beat.start;
+    const keys = compiled.keys.get(beat.id) ?? [];
+    const key = keys.reduce((a, k) => (Math.abs(k.t - t) < Math.abs(a.t - t) ? k : a), keys[0]);
+    if (!key) return;
+    const was = beat.edits?.[key.name]?.[ball] ?? [0, 0, 0];
+    usePlayer.getState().seek(beat.start + key.t);
+    drag(e, ballAt(compiled, el.id, ball, beat.start + key.t), false, (d) =>
+      live((doc) => {
+        const b = doc.beats.find((x) => x.id === beat.id);
+        if (!b) return;
+        b.edits = { ...b.edits, [key.name]: { ...b.edits?.[key.name], [ball]: [was[0] + d[0], was[1] + d[1], was[2] + d[2]] } };
+      }),
+    );
+  };
+  /** Drag an element over the ground: where it stands when the shot opens. */
+  const onBase = (el: AnimElement) => (e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0 || view.sel?.kind !== "element" || view.sel.id !== el.id || el.attach) return;
+    const shot = heldShot(doc, usePlayer.getState().t);
+    const mark = shot?.marks[el.id];
+    const from = mark?.pos ?? el.pos;
+    drag(e, from, true, (d) =>
+      live((doc) => {
+        const to: Vec3 = [from[0] + d[0], from[1], from[2] + d[2]];
+        const m = mark && doc.shots.find((s) => s.id === shot!.id)?.marks[el.id];
+        const x = doc.elements.find((x) => x.id === el.id);
+        if (m) m.pos = to;
+        else if (x) x.pos = to;
+      }),
+    );
+  };
+
+  const sky = dots ? "#000000" : (env?.skyColor ?? doc.sky);
+  return (
+    <>
+      <color attach="background" args={[sky]} />
+      {dots ? null : (
+        <>
+          <fog attach="fog" args={[sky, 22, 60]} />
+          <hemisphereLight args={["#ffffff", "#b9c79f", 1.5]} />
+          <directionalLight position={[5, 11, 8]} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} shadow-bias={-0.0006} shadow-normalBias={0.03} />
+          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={() => useView.getState().set({ sel: null, ball: null })}>
+            <circleGeometry args={[70, 48]} />
+            <meshStandardMaterial color={env?.floorColor ?? doc.floor} roughness={1} />
+          </mesh>
+          {view.camera === "free" ? <gridHelper args={[40, 40, "#7ea04c", "#a9bf83"]} position={[0, 0.004, 0]} /> : null}
+          {env?.objects.map((o) => (
+            <PrimitiveMesh key={o.id} shape={o.shape} color={o.color} position={o.position} rotation={[o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG]} scale={o.shape === "plane" ? [o.scale[0], o.scale[1], 1] : o.scale} />
+          ))}
+        </>
+      )}
+      {doc.elements.map((el) => {
+        const selected = view.sel?.kind === "element" && view.sel.id === el.id;
+        const onSelect = () => useView.getState().set({ sel: { kind: "element", id: el.id }, ball: null });
+        if (el.kind === "character") return <BallBody key={el.id} el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} />;
+        return dots && !el.attach ? null : <Prop key={el.id} el={el} selected={selected} onSelect={onSelect} onDown={onBase(el)} />;
+      })}
+      {project.id === PALM_SAMPLE_ID && view.reference ? <Reference /> : null}
+      <Arcs />
+      <SunFollows />
+    </>
+  );
+}
+
+/** Keeps the light on whoever the shot is about, so shadows stay sharp far from the middle of the world. */
+function SunFollows() {
+  const { compiled, doc } = useEditorApi();
+  const scene = useThree((s) => s.scene);
+  useFrame(() => {
+    const t = usePlayer.getState().t;
+    const id = heldShot(doc, t)?.on[0] ?? doc.elements.find((e) => e.kind === "character")?.id;
+    const b = id ? bodyAt(compiled, id, t) : null;
+    if (!b) return;
+    scene.traverse((o) => {
+      const l = o as import("three").DirectionalLight;
+      if (!l.isDirectionalLight) return;
+      l.position.set(b.root[0] + 5, 11, b.root[2] + 8);
+      l.target.position.set(b.root[0], 0, b.root[2]);
+      l.target.updateMatrixWorld();
+    });
+  });
+  return null;
+}
+
+export function Stage3D({ className }: { className?: string }) {
+  const { aspect } = useEditorApi();
+  const free = useView((s) => s.camera === "free");
+  const thirds = useView((s) => s.thirds || s.mode === "layout");
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<[number, number]>([0, 0]);
+  useEffect(() => {
+    const n = box.current;
+    if (!n) return;
+    const fit = () => {
+      const { width: w, height: h } = n.getBoundingClientRect();
+      setSize(free ? [w, h] : w / h > aspect ? [h * aspect, h] : [w, w / aspect]);
+    };
+    fit();
+    const o = new ResizeObserver(fit);
+    o.observe(n);
+    return () => o.disconnect();
+  }, [aspect, free]);
+  return (
+    <div ref={box} className={className}>
+      <div data-stage className="relative m-auto overflow-hidden rounded-[10px] bg-black shadow-card" style={{ width: size[0], height: size[1] }}>
+        {size[0] ? (
+          <Canvas shadows="percentage" frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 2.2, 8], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} onPointerMissed={() => useView.getState().set({ sel: null, ball: null })}>
+            <Clock />
+            <ShotCamera />
+            <World />
+          </Canvas>
+        ) : null}
+        {thirds && !free ? (
+          <svg className="pointer-events-none absolute inset-0 size-full" viewBox="0 0 3 3" preserveAspectRatio="none" aria-hidden>
+            {[1, 2].map((i) => (
+              <g key={i} stroke="#fff" strokeOpacity={0.7} strokeWidth={1}>
+                <line x1={i} y1={0} x2={i} y2={3} vectorEffect="non-scaling-stroke" />
+                <line x1={0} y1={i} x2={3} y2={i} vectorEffect="non-scaling-stroke" />
+              </g>
+            ))}
+          </svg>
+        ) : null}
+      </div>
+    </div>
+  );
+}
