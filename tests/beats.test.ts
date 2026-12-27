@@ -3,6 +3,7 @@ import { mapBeats, type BeatsAI } from "@/lib/beats/ai";
 import { compose, project, review } from "@/lib/beats/compose";
 import { keepLocked, layOutScript, readBeats, suggest } from "@/lib/beats/direct";
 import { bow } from "@/lib/beats/arcs";
+import { tick } from "@/lib/beats/clock";
 import { critique } from "@/lib/beats/critique";
 import { ballAt, bodyAt, compile, dist, faceAt, freeFrom, pathAt, phases, propAt, setFree, spacingAt } from "@/lib/beats/engine";
 import { coverBeats, drawnAt, makeBeat, makeElement, makeShot } from "@/lib/beats/make";
@@ -280,5 +281,25 @@ describe("what the AI is told about the scene", () => {
     const words = sceneWords(compile(d), "a", 0, 16 / 9);
     expect(words).toContain("- Table");
     expect(words).toContain("handR");
+  });
+});
+
+describe("play", () => {
+  const beat = { start: 2, dur: 1 };
+  it("loops just the selected beat, from wherever the playhead was", () => {
+    expect(tick(0, 0.1, 9, true, true, beat)).toBe(2);
+    expect(tick(6, 0.1, 9, true, true, beat)).toBe(2);
+    expect(tick(2.5, 0.1, 9, true, false, beat)).toBeCloseTo(2.6);
+    expect(tick(2.95, 0.1, 9, true, false, beat)).toBe(2);
+  });
+  it("plays the beat once when looping is off, and again on the next press", () => {
+    expect(tick(2.95, 0.1, 9, false, false, beat)).toBeNull();
+    expect(tick(2.95, 0.1, 9, false, true, beat)).toBe(2);
+  });
+  it("plays everything when no beat is selected", () => {
+    expect(tick(2.95, 0.1, 9, true, false)).toBeCloseTo(3.05);
+    expect(tick(8.95, 0.1, 9, true, false)).toBe(0);
+    expect(tick(8.95, 0.1, 9, false, false)).toBeNull();
+    expect(tick(0, 0.1, 0, true, true)).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { PrimitiveMesh } from "@/components/three/primitive";
 import { shotCamera } from "@/lib/beats/compose";
 import { ballAt, bodyAt, centreAt, freeFrom, originOf, phases, propAt, rotY, setFree } from "@/lib/beats/engine";
 import { drawnAt, heldShot } from "@/lib/beats/make";
+import { tick } from "@/lib/beats/clock";
 import { hasReference, measuredAt } from "@/lib/beats/references";
 import { BALL_COLOR, docEnd, type AnimElement, type Ball } from "@/lib/beats/types";
 import { moveOf } from "@/lib/beats/moves";
@@ -18,21 +19,23 @@ import { useEditorApi, usePlayer, useView } from "./state";
 
 const DEG = Math.PI / 180;
 
-/** Runs the clock while playing, and draws a frame whenever the time moves. */
+/** Runs the clock while playing (just the selected beat, when there is one), and draws a frame whenever the time moves. */
 function Clock() {
   const invalidate = useThree((s) => s.invalidate);
   const { doc } = useEditorApi();
   useEffect(() => usePlayer.subscribe(() => invalidate()), [invalidate]);
   useEffect(() => useView.subscribe(() => invalidate()), [invalidate]);
   useEffect(() => invalidate(), [doc, invalidate]);
+  const fresh = useRef(true);
   useFrame((_, dt) => {
     const p = usePlayer.getState();
-    if (!p.playing) return;
-    const end = docEnd(doc);
-    const next = p.t + Math.min(dt, 0.1);
-    if (next < end) p.seek(next);
-    else if (p.loop && end > 0) p.seek(0);
-    else p.play(false);
+    if (!p.playing) return void (fresh.current = true);
+    const { sel, mode } = useView.getState();
+    const beat = mode === "action" && sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
+    const next = tick(p.t, Math.min(dt, 0.1), docEnd(doc), p.loop, fresh.current, beat);
+    fresh.current = false;
+    if (next === null) p.play(false);
+    else p.seek(next);
   }, -2);
   return null;
 }

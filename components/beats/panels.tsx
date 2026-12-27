@@ -317,7 +317,8 @@ function BeatsPanel() {
         d.beats.push(...r.beats);
         coverBeats(d);
       });
-      useView.getState().set({ sel: { kind: "beat", id: r.beats[0].id } });
+      // One new beat is opened and loops; several play through together.
+      useView.getState().set({ sel: r.beats.length === 1 ? { kind: "beat", id: r.beats[0].id } : null });
       usePlayer.getState().seek(start);
       usePlayer.getState().play(true);
       setText("");
