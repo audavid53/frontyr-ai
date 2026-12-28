@@ -5,12 +5,14 @@ import { create } from "zustand";
 import { createContext, useContext } from "react";
 import type { Project } from "@/lib/types";
 import type { Compiled } from "@/lib/beats/engine";
-import type { AnimDoc, Ball } from "@/lib/beats/types";
+import type { AnimDoc, Ball, RigStage } from "@/lib/beats/types";
 import type { Handle, PoseLayer } from "@/lib/beats/pose-tools";
 
 export type Look = "body" | "balls" | "dots";
 export type Selection = { kind: "beat" | "element" | "shot"; id: string } | null;
-export type PanelId = "script" | "world" | "elements" | "beats" | "shots" | "skill";
+export type PanelId = "story" | "add" | "shots";
+/** The four drawings of a physical action. */
+export type RigTab = "start" | RigStage;
 
 interface Player {
   t: number;
@@ -31,6 +33,8 @@ interface View {
   /** The view has been turned around the selected beat; letting go of the beat goes back to the shot camera. */
   orbit: boolean;
   arcs: boolean;
+  /** The other drawings of the action, standing behind the one being worked on. */
+  ghosts: boolean;
   thirds: boolean;
   reference: boolean;
   /** The set and the props around the characters. */
@@ -40,16 +44,26 @@ interface View {
   ball: Ball | null;
   /** The pose tool: one layer of the body at a time, so nothing is pulled by accident. Null when it is off. */
   layer: PoseLayer | null;
+  /** The drawing of a physical action that is open for pulling. */
+  tab: RigTab | null;
   /** The part of the pose being worked on, and the key pose it belongs to. */
   handle: Handle | null;
   pose: string | null;
+  /** On a phone: the dials of the selected beat are open over the timeline. */
+  tune: boolean;
+  /** Words waiting to be generated, brought from the start page. */
+  ask: string | null;
   /** Suggested reactions somebody has turned down. */
   dismissed: string[];
   /** Pixels per second. */
   zoom: number;
   set: (v: Partial<Omit<View, "set">>) => void;
 }
-export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", orbit: false, arcs: true, thirds: false, reference: false, panel: "beats", sel: null, ball: null, layer: null, handle: null, pose: null, dismissed: [], zoom: 150, set: (v) => set((s) => ("sel" in v && (v.sel?.kind !== "beat" || v.sel.id !== s.sel?.id) ? { pose: null, handle: null, ...(v.sel?.kind !== "beat" ? { orbit: false } : {}), ...v } : v)) }));
+export const useView = create<View>((set) => ({ mode: "action", look: "body", camera: "shot", orbit: false, arcs: true, ghosts: true, thirds: false, reference: false, panel: null, sel: null, ball: null, layer: null, handle: null, tab: null, pose: null, ask: null, tune: false, dismissed: [], zoom: 150, set: (v) => set((s) => {
+  // Shots are arranged on the plan; everything else happens on the stage.
+  const place: Partial<View> = "mode" in v ? {} : v.panel ? { mode: v.panel === "shots" ? "layout" : "action" } : v.sel?.kind === "beat" && s.mode === "layout" ? { mode: "action", panel: null } : {};
+  return "sel" in v && (v.sel?.kind !== "beat" || v.sel.id !== s.sel?.id) ? { pose: null, handle: null, tab: null, tune: false, ...(v.sel?.kind !== "beat" ? { orbit: false } : {}), ...place, ...v } : { ...place, ...v };
+}) }));
 
 export interface EditorApi {
   project: Project;

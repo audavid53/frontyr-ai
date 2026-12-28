@@ -1,9 +1,9 @@
 "use client";
-// The animation editor: add things from the side, put beats on an endless timeline, adjust every decision on
-// the right, watch it in the middle. One document, two ways to look at it: Action and Layout.
+// The animation editor: say what happens under the stage, watch it on the stage, direct any beat of it on the endless
+// timeline. Story, things to add and shots wait at the side until they are wanted.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Export, FilmReel, FilmScript, FilmSlate, GlobeHemisphereWest, GraduationCap, GridNine, Shapes, SneakerMove, X, type Icon } from "@phosphor-icons/react";
+import { ArrowLeft, Export, Eye, FilmReel, FilmScript, FilmSlate, Shapes, X, type Icon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
@@ -16,21 +16,19 @@ import { hasReference } from "@/lib/beats/references";
 import { useProjects } from "@/lib/store";
 import { ASPECTS, type Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { Toggle } from "./fields";
+import { Popover, Toggle } from "./fields";
 import { duplicateBeat, Inspector, removeBeat, removeElement, removeShot } from "./inspector";
 import { Panel } from "./panels";
+import { PromptBar } from "./prompt-bar";
 import { PlanView } from "./plan-view";
 import { Stage3D } from "./stage-3d";
 import { EditorContext, usePlayer, useView, type EditorApi, type Look, type PanelId } from "./state";
 import { Timeline, Transport } from "./timeline";
 
 const NAV: { id: PanelId; label: string; icon: Icon }[] = [
-  { id: "script", label: "Script", icon: FilmScript },
-  { id: "world", label: "World", icon: GlobeHemisphereWest },
-  { id: "elements", label: "Elements", icon: Shapes },
-  { id: "beats", label: "Beats", icon: SneakerMove },
+  { id: "story", label: "Story", icon: FilmScript },
+  { id: "add", label: "Add", icon: Shapes },
   { id: "shots", label: "Shots", icon: FilmSlate },
-  { id: "skill", label: "Style", icon: GraduationCap },
 ];
 /** Keys that belong to the focused control: anything in a field, and Space on a button reached by keyboard. */
 const taken = (e: KeyboardEvent) => {
@@ -47,7 +45,7 @@ export function BeatStudio({ project }: { project: Project }) {
   const compiled = useMemo(() => compile(doc), [doc]);
   const shape = ASPECTS.find((a) => a.id === project.aspect) ?? ASPECTS[1];
   const aspect = shape.w / shape.h;
-  const { mode, look, camera, arcs, thirds, reference, panel, sel, set } = useView();
+  const { mode, look, camera, arcs, ghosts, thirds, reference, panel, sel, tune, set } = useView();
   const [exporting, setExporting] = useState(false);
 
   const edit = useCallback((fn: (d: AnimDoc) => void) => {
@@ -74,8 +72,7 @@ export function BeatStudio({ project }: { project: Project }) {
   // A different project starts at its beginning, with nothing selected.
   useEffect(() => {
     usePlayer.setState({ t: 0, playing: false });
-    const empty = !useProjects.getState().projects[project.id]?.anim?.elements.length;
-    useView.getState().set({ sel: null, ball: null, mode: "action", camera: "shot", orbit: false, reference: false, panel: window.innerWidth < 1024 ? null : empty ? "elements" : "beats" });
+    useView.getState().set({ sel: null, ball: null, mode: "action", camera: "shot", orbit: false, reference: false, panel: null });
     return () => usePlayer.getState().play(false);
   }, [project.id]);
 
@@ -105,7 +102,9 @@ export function BeatStudio({ project }: { project: Project }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [edit, doc]);
 
-  const wide = panel === "script" || panel === "world";
+  const wide = panel === "story";
+  const open = (id: PanelId) => set(id === "shots" && mode === "layout" ? { panel: null, mode: "action", sel: null } : { panel: panel === id ? null : id, ...(window.innerWidth < 1024 || id === "shots" ? { sel: null } : {}) });
+  const lit = (id: PanelId) => panel === id || (id === "shots" && mode === "layout");
   const looks: { id: Look; label: string }[] = [
     { id: "body", label: "Body" },
     { id: "balls", label: "Balls" },
@@ -119,14 +118,39 @@ export function BeatStudio({ project }: { project: Project }) {
             <ArrowLeft weight="bold" className="size-5" />
           </Link>
           <input key={project.title} aria-label="Project name" defaultValue={project.title} maxLength={120} onBlur={(e) => e.target.value.trim() && e.target.value !== project.title && update(project.id, (d) => void (d.title = e.target.value.trim()))} className="h-9 w-24 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 text-sm font-bold outline-none hover:bg-black/5 focus:bg-white focus:ring-2 focus:ring-brand-300 lg:max-w-64" />
-          <div className="flex rounded-xl bg-muted p-1" role="radiogroup" aria-label="View">
-            {(["action", "layout"] as const).map((m) => (
-              <button key={m} role="radio" aria-checked={mode === m} onClick={() => set({ mode: m, orbit: false, ...(m === "layout" ? { camera: "shot", panel: window.innerWidth < 1024 ? null : "shots" } : {}) })} className={cn("h-7 rounded-lg px-3 text-xs font-bold", mode === m ? "bg-white text-brand-800 shadow-sm" : "text-muted-foreground")}>
-                {m === "action" ? "Action" : "Layout"}
-              </button>
-            ))}
-          </div>
           <span className="hidden flex-1 lg:block" />
+          <Popover label="What the stage shows" button={<><Eye weight="bold" className="size-4" /> View</>} className="w-56">
+            {() => (
+              <>
+                <div className="mb-2 flex rounded-xl bg-muted p-1" role="radiogroup" aria-label="Characters as">
+                  {looks.map((l) => (
+                    <button key={l.id} role="radio" aria-checked={look === l.id} onClick={() => set({ look: l.id })} className={cn("h-7 flex-1 rounded-lg text-xs font-bold", look === l.id ? "bg-white shadow-sm" : "text-muted-foreground")}>
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-col items-stretch gap-0.5">
+                  <Toggle on={camera === "free"} onClick={() => set({ camera: camera === "free" ? "shot" : "free" })}>
+                    Walk around the set
+                  </Toggle>
+                  <Toggle on={arcs} onClick={() => set({ arcs: !arcs })}>
+                    Arcs of the selected beat
+                  </Toggle>
+                  <Toggle on={ghosts} onClick={() => set({ ghosts: !ghosts })}>
+                    Onion skin while posing
+                  </Toggle>
+                  <Toggle on={thirds} onClick={() => set({ thirds: !thirds })}>
+                    Rule of thirds grid
+                  </Toggle>
+                  {hasReference(project.id) ? (
+                    <Toggle on={reference} onClick={() => set({ reference: !reference })}>
+                      Compare with the video
+                    </Toggle>
+                  ) : null}
+                </div>
+              </>
+            )}
+          </Popover>
           <HistoryControls project={project} className="hidden bg-transparent shadow-none sm:flex" />
           <Button size="sm" variant="primary" className="h-9 px-3 sm:px-4" onClick={() => setExporting(true)}>
             <Export weight="bold" /> <span className="hidden sm:inline">Export</span>
@@ -136,8 +160,8 @@ export function BeatStudio({ project }: { project: Project }) {
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Add and edit" className="hidden w-[72px] shrink-0 flex-col gap-1 border-r border-border bg-white px-1.5 py-2 lg:flex">
             {NAV.map(({ id, label, icon: I }) => (
-              <button key={id} onClick={() => set({ panel: panel === id ? null : id })} aria-pressed={panel === id} className={cn("flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold", panel === id ? "bg-brand-100 text-brand-900" : "text-foreground/75 hover:bg-black/5")}>
-                <I weight={panel === id ? "fill" : "regular"} className="size-5" />
+              <button key={id} onClick={() => open(id)} aria-pressed={lit(id)} className={cn("flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold", lit(id) ? "bg-brand-100 text-brand-900" : "text-foreground/75 hover:bg-black/5")}>
+                <I weight={lit(id) ? "fill" : "regular"} className="size-5" />
                 {label}
               </button>
             ))}
@@ -157,32 +181,6 @@ export function BeatStudio({ project }: { project: Project }) {
           ) : null}
 
           <main className="flex min-w-0 flex-1 flex-col">
-            <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-white px-2 no-scrollbar">
-              {looks.map((l) => (
-                <Toggle key={l.id} on={look === l.id} onClick={() => set({ look: l.id })}>
-                  {l.label}
-                </Toggle>
-              ))}
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
-              {mode === "action" ? (
-                <>
-                  <Toggle on={camera === "free"} onClick={() => set({ camera: camera === "free" ? "shot" : "free" })}>
-                    Walk around
-                  </Toggle>
-                  <Toggle on={arcs} onClick={() => set({ arcs: !arcs })}>
-                    Arcs
-                  </Toggle>
-                  <Toggle on={thirds} onClick={() => set({ thirds: !thirds })} label="Rule of thirds grid">
-                    <GridNine weight="bold" className="size-4" />
-                  </Toggle>
-                </>
-              ) : null}
-              {hasReference(project.id) ? (
-                <Toggle on={reference} onClick={() => set({ reference: !reference })} label="Show the balls measured from the lesson">
-                  <span className="whitespace-nowrap">Compare with the video</span>
-                </Toggle>
-              ) : null}
-            </div>
             <div className={cn("flex min-h-0 flex-1 gap-3 p-3", mode === "layout" && "flex-col xl:flex-row")}>
               {mode === "layout" ? (
                 <div className="min-h-0 min-w-0 flex-1">
@@ -194,19 +192,20 @@ export function BeatStudio({ project }: { project: Project }) {
           </main>
 
           {sel ? (
-            <aside aria-label="Properties" className="fixed inset-x-0 bottom-0 z-40 h-[62dvh] overflow-hidden rounded-t-3xl shadow-dock lg:static lg:z-auto lg:h-auto lg:w-[312px] lg:shrink-0 lg:rounded-none lg:border-l lg:border-border lg:shadow-none">
-              <Inspector />
+            <aside aria-label="Properties" className={cn(sel.kind === "beat" && !tune && "max-lg:hidden", "fixed inset-x-0 bottom-0 z-40 h-[46dvh] overflow-hidden rounded-t-3xl shadow-dock lg:static lg:z-auto lg:h-auto lg:w-[292px] lg:shrink-0 lg:rounded-none lg:border-l lg:border-border lg:shadow-none")}>
+              <Inspector onClose={sel.kind === "beat" && window.innerWidth < 1024 ? () => set({ tune: false }) : undefined} />
             </aside>
           ) : null}
         </div>
 
-        <div className="flex h-[34dvh] min-h-[190px] shrink-0 flex-col border-t border-border bg-white lg:h-[272px]">
+        <PromptBar />
+        <div className="flex h-[25dvh] min-h-[150px] shrink-0 flex-col border-t border-border bg-white lg:h-[218px]">
           <Transport />
           <Timeline />
         </div>
         <nav aria-label="Add and edit" className="flex shrink-0 border-t border-border bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
           {NAV.map(({ id, label, icon: I }) => (
-            <button key={id} onClick={() => set({ panel: id, sel: null })} className="flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-foreground/75">
+            <button key={id} onClick={() => open(id)} aria-pressed={lit(id)} className={cn("flex h-12 flex-1 items-center justify-center gap-1.5 text-xs font-semibold", lit(id) ? "text-brand-800" : "text-foreground/75")}>
               <I weight="fill" className="size-5" />
               {label}
             </button>

@@ -17,6 +17,7 @@ import type { Vec3 } from "@/lib/types";
 import { canPose, LAYER_HANDLES, POSE_LAYERS, POSE_LAYER_LABEL, posesFrom, pullHandle, setPoses, toBeat, type Handle, type PoseLayer } from "@/lib/beats/pose-tools";
 import { cn } from "@/lib/utils";
 import { BallBody } from "./ball-body";
+import { Ghosts, RigBar, RigHandles } from "./rig-stage";
 import { useEditorApi, usePlayer, useView } from "./state";
 
 const DEG = Math.PI / 180;
@@ -221,7 +222,7 @@ function Arcs() {
     if (!el) return [];
     const dur = phases(beat).dur;
     const n = Math.min(240, Math.max(6, Math.round(dur * 24)));
-    const balls: (Ball | null)[] = el.kind === "prop" ? [null] : ball ? [ball] : beat.free || beat.poses || moveOf(beat.move).region === "voice" ? ["head", "handL", "handR"] : moveOf(beat.move).region === "arms" ? ["handL", "handR"] : ["hips", "head", "footL"];
+    const balls: (Ball | null)[] = el.kind === "prop" ? [null] : ball ? [ball] : beat.rig ? ["hips", "head", ...(beat.rig.touch ? [beat.rig.touch.limb === "both" ? "handR" as const : beat.rig.touch.limb] : [])] : beat.free || beat.poses || moveOf(beat.move).region === "voice" ? ["head", "handL", "handR"] : moveOf(beat.move).region === "arms" ? ["handL", "handR"] : ["hips", "head", "footL"];
     return balls.map((b) => {
       const pts = new Float32Array((n + 1) * 3);
       for (let i = 0; i <= n; i++) pts.set(b ? ballAt(compiled, el.id, b, beat.start + (dur * i) / n) : centreAt(compiled, el.id, beat.start + (dur * i) / n), i * 3);
@@ -385,7 +386,7 @@ function World() {
   const beat = view.sel?.kind === "beat" ? doc.beats.find((b) => b.id === view.sel!.id) : undefined;
 
   /** Follow the pointer on a plane through `at`, from press to release. */
-  const drag = (e: ThreeEvent<PointerEvent>, at: Vec3, ground: boolean, move: (d: Vec3) => void) => {
+  const drag = (e: ThreeEvent<PointerEvent>, at: Vec3, ground: boolean, move: (d: Vec3) => void, done = commit) => {
     e.stopPropagation();
     if (ground) plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), new Vector3(...at));
     else plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()).negate(), new Vector3(...at));
@@ -413,7 +414,7 @@ function World() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       if (orbit) orbit.enabled = true;
-      if (moved) commit();
+      if (moved) done();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -458,6 +459,8 @@ function World() {
       return;
     }
     view.set({ ball });
+    // Its drawings are pulled by their handles.
+    if (beat.rig) return;
     if (beat.poses && !beat.free?.balls[ball]) return onHandle(ball, e);
     const now = usePlayer.getState().t;
     const t = now - beat.start;
@@ -542,6 +545,8 @@ function World() {
         if (el.kind === "character") return <BallBody key={el.id} el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} />;
         return dots && !el.attach ? null : <Prop key={el.id} el={el} selected={selected} onSelect={onSelect} onDown={onBase(el)} />;
       })}
+      <RigHandles drag={drag} />
+      <Ghosts />
       <PoseHandles onDown={(h, _, e) => onHandle(h, e)} />
       <Ghost />
       {hasReference(project.id) && view.reference ? <Reference /> : null}
@@ -591,7 +596,8 @@ export function Stage3D({ className }: { className?: string }) {
     return () => o.disconnect();
   }, [aspect, free]);
   return (
-    <div ref={box} className={className}>
+    <div className={cn("flex-col", className)}>
+      <div ref={box} className="flex min-h-0 min-w-0 flex-1">
       <div data-stage className="relative m-auto overflow-hidden rounded-[10px] bg-black shadow-card" style={{ width: size[0], height: size[1] }}>
         {size[0] ? (
           <Canvas shadows="percentage" frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 2.2, 8], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} onPointerMissed={() => useView.getState().set({ sel: null, ball: null })}>
@@ -617,6 +623,8 @@ export function Stage3D({ className }: { className?: string }) {
           </svg>
         ) : null}
       </div>
+      </div>
+      <RigBar />
     </div>
   );
 }
@@ -628,7 +636,7 @@ function PoseBar() {
   const playing = usePlayer((s) => s.playing);
   const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
   const el = doc.elements.find((e) => e.id === beat?.el);
-  if (mode !== "action" || !beat || el?.kind !== "character" || !canPose(beat)) return null;
+  if (mode !== "action" || !beat || beat.rig || el?.kind !== "character" || !canPose(beat)) return null;
   const open = (l: PoseLayer) => {
     let poses = beat.poses;
     if (!poses) {

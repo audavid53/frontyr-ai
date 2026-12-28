@@ -8,13 +8,14 @@
 //   3. The balls are then pulled apart in time: the driver leads and the others arrive later, link by link.
 //   4. Speed stretches a ball along its travel, a hit squashes it, and its volume stays the same.
 import type { Vec3 } from "@/lib/types";
-import { BALLS, STYLES, type AnimDoc, type AnimElement, type Attach, type Ball, type Beat, type BodyKey, type End, type FreeMotion, type Intent, type Joint, type Shoulder, type Spacing, JOINTS } from "./types";
+import { BALLS, STYLES, type AnimDoc, type AnimElement, type Attach, type Ball, type Beat, type BodyKey, type End, type FreeMotion, type Intent, type Joint, type RigBall, type Shoulder, type Spacing, JOINTS } from "./types";
 import { mirror, mix, mixShoulder, poseOf, POSES, type Pose } from "./poses";
 import { moveOf, type Move, type Phase } from "./moves";
 import { arcThrough, bow, bowSpans } from "./arcs";
 import { clean, type Solid } from "./physics";
 import { AIM_POSTURE } from "./aims";
 import { FACE_OF, isEyes, isMouth, isWhole, type EyesId, type MouthId } from "./faces";
+import { solveRig, startOf, type RigThing, type Solved } from "./rig";
 import { mouthAt, speechGesture, speechPlan, type SpeechPlan } from "./speech";
 
 const RAD = Math.PI / 180;
@@ -193,6 +194,20 @@ interface Raw {
   /** World metres, relative to the root. */
   off: Record<Ball, Vec3>;
   rig?: Rig;
+  /** The whole body turned over: a world axis and radians. */
+  over?: Over;
+}
+export interface Over {
+  ax: Vec3;
+  a: number;
+}
+/** A direction or offset turned over with the body. */
+export function overturn(v: Vec3, o?: Over): Vec3 {
+  if (!o || Math.abs(o.a) < 1e-4) return v;
+  const [c, s] = [Math.cos(o.a), Math.sin(o.a)];
+  const k = o.ax;
+  const d = (k[0] * v[0] + k[1] * v[1] + k[2] * v[2]) * (1 - c);
+  return [v[0] * c + (k[1] * v[2] - k[2] * v[1]) * s + k[0] * d, v[1] * c + (k[2] * v[0] - k[0] * v[2]) * s + k[1] * d, v[2] * c + (k[0] * v[1] - k[1] * v[0]) * s + k[2] * d];
 }
 /** The parts of a pose that are not balls. */
 export interface Rig {
@@ -270,6 +285,8 @@ interface PropSegment {
   attach?: Attach;
   /** Free position and spin (radians about the travel axis). */
   at?: (local: number) => { p: Vec3; spin: number };
+  /** When it was thrown or struck: nobody can catch it before. */
+  loose?: number;
 }
 interface PropTrack {
   kind: "prop";
@@ -281,6 +298,8 @@ export interface Compiled {
   doc: AnimDoc;
   tracks: Map<string, CharTrack | PropTrack>;
   keys: Map<string, KeyPose[]>;
+  /** What the physics made of the beats that have a rig. */
+  rigs: Map<string, Solved>;
 }
 
 const NO_LAG = Object.fromEntries(BALLS.map((b) => [b, 0])) as Record<Ball, number>;
@@ -491,6 +510,107 @@ function freeSegment(b: Beat, from: Raw, el: AnimElement, keysOut: Map<string, K
     const s = clamp((t - p.antic) / p.action, 0, 1);
     const off = Object.fromEntries(BALLS.map((x) => [x, rotY(sub(v[x], stand).map((n) => n * H) as Vec3, from.yaw)])) as Record<Ball, Vec3>;
     return { root: add(add(from.root, pathAt(b.path, s)), rotY(stand, from.yaw), H), yaw: from.yaw + (endYaw - from.yaw) * smooth(s / 0.8), twist: from.twist * (1 - s), look: look(t), off };
+  };
+}
+
+/* ───────────── the physics rig ───────────── */
+
+/** Beat time to the solver's own time: a phase that was made longer or shorter on the timeline is played slower or quicker. */
+export const rigTime = (b: Beat, s: Solved["secs"]) => {
+  const p = phases(b);
+  return (t: number) => (t < p.antic ? (t / Math.max(1e-6, p.antic)) * s.antic : t < p.antic + p.action ? s.antic + ((t - p.antic) / p.action) * s.action : s.antic + s.action + ((t - p.antic - p.action) / Math.max(1e-6, p.settle)) * s.settle);
+};
+/** And back. */
+export const rigMoment = (b: Beat, s: Solved["secs"], t: number) => {
+  const p = phases(b);
+  return t < s.antic ? (t / s.antic) * p.antic : t < s.antic + s.action ? p.antic + ((t - s.antic) / s.action) * p.action : Math.min(p.dur, p.antic + p.action + ((t - s.antic - s.action) / s.settle) * p.settle);
+};
+
+/** The object a beat touches, as it is when the beat begins, seen by who touches it. */
+function thingFor(before: Compiled | null, b: Beat, from: Raw, H: number): RigThing | undefined {
+  const id = b.rig?.touch?.with;
+  const el = id ? before?.doc.elements.find((e) => e.id === id && e.kind === "prop") : undefined;
+  if (!before || !el) return undefined;
+  const tr = before.tracks.get(el.id) as PropTrack;
+  const seg = tr.segs.filter((s) => s.t0 <= b.start - 1e-4).at(-1) ?? tr.segs[0];
+  const p = propAt(before, el.id, b.start - 1e-4).p;
+  const quarter = Math.abs(Math.sin((el.facing - from.yaw) * RAD)) > 0.7;
+  const [w, h, d] = el.size.map((v) => v / H);
+  return {
+    p: rotY(sub(p, from.root), -from.yaw).map((v) => v / H) as Vec3,
+    size: quarter ? [d, h, w] : [w, h, d],
+    round: el.shape === "sphere",
+    ...(seg.attach?.to === b.el && (seg.attach.ball === "handL" || seg.attach.ball === "handR") ? { held: seg.attach.ball } : {}),
+  };
+}
+
+function rigSegment(doc: AnimDoc, before: Compiled | null, b: Beat, segs: Segment[], el: AnimElement, last: { beat: Beat; solved: Solved } | undefined, keysOut: Map<string, KeyPose[]>): { at: (t: number) => Raw; solved: Solved } {
+  const H = el.height;
+  const from = rawAt(segs, b.start).raw;
+  const prev = segs[rawAt(segs, b.start).index];
+  const start = toLocal(from, H);
+  const f = FEEL[b.intent];
+  const k = b.feeling;
+  const by = (v: Vec3 | undefined, more?: Vec3): Vec3 => add([0, 0, 0], add(v ?? [0, 0, 0], more ?? [0, 0, 0]), k);
+  const hand = f.hands ?? [0, 0, 0];
+  const feel: Partial<Record<RigBall, Vec3>> | undefined = b.intent === "neutral" || !k ? undefined : { hips: by(f.hips), head: by(f.head), handL: by(hand), handR: by([-hand[0], hand[1], hand[2]]) };
+  const thing = thingFor(before, b, from, H);
+  // Landing on something: the end stands higher than the ground, over a block that reaches up to there.
+  const up = Math.min(b.rig!.end.footL[1], b.rig!.end.footR[1]) - 0.03;
+  const mid = lerp3(b.rig!.end.footL, b.rig!.end.footR, 0.5);
+  const under = up > 0.03 ? solidsFor(doc, b, from, H).find((s) => Math.abs(s.centre[0] - mid[0]) < s.half[0] + 0.05 && Math.abs(s.centre[2] - mid[2]) < s.half[2] + 0.05 && Math.abs(s.centre[1] + s.half[1] - up) < 0.12) : undefined;
+  // A beat that begins inside the settle of the last one takes some of its landing along.
+  const p0 = last && phases(last.beat);
+  const landed = last && p0 ? last.beat.start + p0.antic + p0.action : 0;
+  const left = last && p0 && b.start >= landed - 0.05 && b.start < last.beat.start + p0.dur - 0.02 ? 1 - Math.max(0, b.start - landed) / Math.max(0.05, p0.settle) : 0;
+  const solved = solveRig(b.rig!, b, startOf(start), H, {
+    style: doc.style, feel, tempo: 1 + (TEMPO[b.intent] ** k - 1) * 0.8, touch: thing,
+    under: under && { p: under.centre, size: under.half.map((v) => v * 2) as Vec3, round: false },
+    boost: left * 0.3 * (last?.solved.impact ?? 0),
+  });
+  const time = rigTime(b, solved.secs);
+  const s = solved.secs;
+  const marks: [string, number, Phase | "end"][] = [["windup", s.antic, "antic"], ["action", solved.peak, "action"], ["end", s.antic + s.action + s.settle, "end"]];
+  keysOut.set(b.id, marks.map(([name, t, phase]) => ({ name, t: rigMoment(b, s, t), phase })));
+  const p = phases(b);
+  const at = (t: number): Raw => {
+    const q = solved.at(time(t));
+    const v = q.balls;
+    const ground = under || up < -0.03 ? up * smooth((t - p.antic) / Math.max(0.05, p.action)) : 0;
+    const stand: Vec3 = [v.hips[0] - start.hips[0], ground, v.hips[2] - start.hips[2]];
+    // The hand that is further forward brings its shoulder along.
+    const d = rotY(sub(v.handR, v.handL), -q.turn);
+    const twist = clamp(d[2] / (Math.hypot(...d) + 0.14), -0.44, 0.44) / RAD * 0.8;
+    let raw: Raw = {
+      root: add(from.root, rotY(stand, from.yaw), H),
+      yaw: from.yaw + q.turn,
+      twist: q.over ? 0 : twist,
+      look: [clamp(-twist * 0.6, -18, 18), 0],
+      off: Object.fromEntries(BALLS.map((x) => [x, rotY(sub(v[x], stand).map((n) => n * H) as Vec3, from.yaw)])) as Record<Ball, Vec3>,
+      over: q.over ? { ax: rotY(q.over.ax, from.yaw), a: q.over.a } : undefined,
+    };
+    // Nothing goes into the ground, on a deep reach either.
+    for (const x of ["handL", "handR", "head", "hips"] as const) raw.off[x][1] = Math.max((x.startsWith("hand") ? 0.04 : 0.09) * H - raw.root[1], raw.off[x][1]);
+    // Out of whatever it was doing, which carries on underneath for a moment.
+    const u = smooth(t / Math.min(0.3, Math.max(0.12, p.antic)));
+    if (u < 1) {
+      const was = prev.at(clamp(b.start + t - prev.t0, 0, prev.t1 - prev.t0));
+      raw = mixRaw(was, raw, u);
+    }
+    return raw;
+  };
+  return { at, solved };
+}
+function mixRaw(a: Raw, b: Raw, u: number): Raw {
+  const root = lerp3(a.root, b.root, u);
+  return {
+    root,
+    yaw: a.yaw + (nearest(b.yaw, a.yaw) - a.yaw) * u + (b.yaw - nearest(b.yaw, a.yaw)),
+    twist: a.twist + (b.twist - a.twist) * u,
+    look: [a.look[0] + (b.look[0] - a.look[0]) * u, a.look[1] + (b.look[1] - a.look[1]) * u],
+    off: Object.fromEntries(BALLS.map((x) => [x, sub(lerp3(add(a.root, a.off[x]), add(b.root, b.off[x]), u), root)])) as Record<Ball, Vec3>,
+    rig: mixRig(a.rig ?? NO_RIG, b.rig ?? NO_RIG, u),
+    over: a.over ? { ax: a.over.ax, a: a.over.a * (1 - u) } : b.over && { ax: b.over.ax, a: b.over.a * u },
   };
 }
 
@@ -706,11 +826,11 @@ function speechAdded(b: Beat, handsFree: boolean, keysOut: Map<string, KeyPose[]
   const energy = clamp(b.speech!.energy, 0, 1);
   const plan = speechPlan(b.speech!.line, p.action, energy);
   // Motion drawn by hand or by the AI is the performance already: only the mouth and the head's squash are added.
-  const g = b.free || b.poses ? null : speechGesture(plan, p.action + p.settle, energy, handsFree);
+  const g = b.free || b.poses || b.rig ? null : speechGesture(plan, p.action + p.settle, energy, handsFree);
   if (!keysOut.has(b.id)) keysOut.set(b.id, plan.accents.map((a, i) => ({ name: `word${i}`, t: p.antic + a.t, phase: "action" })));
   const shift = (f: (t: number) => Vec3) => (t: number) => f(Math.max(0, t - p.antic));
   // What the speaker wants holds the body under the words. It is in place before the first of them.
-  const want = b.speech!.aim && !b.poses ? AIM_POSTURE[b.speech!.aim] : null;
+  const want = b.speech!.aim && !b.poses && !b.rig ? AIM_POSTURE[b.speech!.aim] : null;
   const on = (t: number) => smooth(t / Math.max(0.3, p.antic + 0.15)) * (want ? smooth((p.dur - t) / clamp(p.settle, 0.25, 0.6)) : 1);
   const gesture: Added["balls"] = g ? Object.fromEntries(Object.entries(g.balls).map(([x, f]) => [x, shift(f!)])) : {};
   const balls: Added["balls"] = { ...gesture };
@@ -847,7 +967,8 @@ const rawAt = (segs: Segment[], t: number): { raw: Raw; seg: Segment; index: num
 /** Shots that place this element, as moments it is put somewhere new. */
 const marksOf = (doc: AnimDoc, id: string) => doc.shots.filter((s) => s.marks[id]).map((s) => ({ t: s.start, ...s.marks[id] }));
 
-function compileCharacter(doc: AnimDoc, el: AnimElement, keys: Map<string, KeyPose[]>): CharTrack {
+function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null): CharTrack {
+  const { doc, keys } = c;
   const style = STYLES[doc.style];
   const mine = doc.beats.filter((b) => b.el === el.id).sort((a, b) => a.start - b.start);
   const segs: Segment[] = [];
@@ -856,9 +977,10 @@ function compileCharacter(doc: AnimDoc, el: AnimElement, keys: Map<string, KeyPo
   const impacts: CharTrack["impacts"] = [];
   const overlays: Overlay[] = [];
   const added: Added[] = [];
+  let last: { beat: Beat; solved: Solved } | undefined;
   const region = (b: Beat) => moveOf(b.move).region;
   /** Another beat that moves the whole body while this one runs. */
-  const under = (b: Beat) => mine.some((x) => x !== b && !x.free && !x.poses && region(x) === "body" && x.move !== "idle" && x.start <= b.start + 0.001 && x.start + x.dur > b.start + 0.05);
+  const under = (b: Beat) => mine.some((x) => x !== b && !x.free && !x.poses && !x.rig && region(x) === "body" && x.move !== "idle" && x.start <= b.start + 0.001 && x.start + x.dur > b.start + 0.05);
   const handsBusy = (b: Beat) => mine.some((x) => x !== b && (region(x) === "arms" || !!x.poses || !!x.free?.balls.handL || !!x.free?.balls.handR) && x.start < b.start + b.dur && x.start + x.dur > b.start);
   const events = [...marksOf(doc, el.id).map((m) => ({ t: m.t, mark: m, beat: undefined })), ...mine.map((b) => ({ t: b.start, beat: b, mark: undefined }))].sort((a, b) => a.t - b.t || (a.mark ? -1 : 1));
   for (const e of events) {
@@ -869,6 +991,16 @@ function compileCharacter(doc: AnimDoc, el: AnimElement, keys: Map<string, KeyPo
     }
     const b = e.beat!;
     const m = moveOf(b.move);
+    if (b.rig) {
+      const { at, solved } = rigSegment(doc, before, b, segs, el, last, keys);
+      segs.push({ t0: b.start, t1: b.start + phases(b).dur, beat: b, at, lag: NO_LAG });
+      for (const h of solved.hits) impacts.push({ t: b.start + rigMoment(b, solved.secs, h.t), strength: h.strength * (0.6 + 0.6 * b.weight) });
+      c.rigs.set(b.id, solved);
+      last = { beat: b, solved };
+      if (b.speech?.line.trim()) added.push(speechAdded(b, false, keys));
+      continue;
+    }
+    if (m.region === "body") last = undefined;
     if (b.poses?.length) {
       const now = rawAt(segs, b.start).raw;
       const solids = solidsFor(doc, b, now, el.height);
@@ -918,13 +1050,17 @@ function compileProp(c: Compiled, el: AnimElement): PropTrack {
   const segs = track.segs;
   const place = (p: Vec3) => () => ({ p, spin: 0 });
   segs.push(el.attach ? { t0: -1e9, t1: -1e9, attach: el.attach } : { t0: -1e9, t1: -1e9, at: place(add(el.pos, [0, lift, 0])) });
-  const events = [...marksOf(doc, el.id).map((m) => ({ t: m.t, mark: m, beat: undefined })), ...doc.beats.filter((b) => b.el === el.id).map((b) => ({ t: b.start, beat: b, mark: undefined }))].sort((a, b) => a.t - b.t || (a.mark ? -1 : 1));
+  const events = [...marksOf(doc, el.id).map((m) => ({ t: m.t, mark: m, beat: undefined })), ...doc.beats.filter((b) => b.el === el.id || b.rig?.touch?.with === el.id).map((b) => ({ t: b.start, beat: b, mark: undefined }))].sort((a, b) => a.t - b.t || (a.mark ? -1 : 1));
   for (const e of events) {
     if (e.mark) {
       segs.push({ t0: e.t, t1: e.t, at: place(add(e.mark.pos, [0, lift, 0])) });
       continue;
     }
     const b = e.beat!;
+    if (b.el !== el.id) {
+      touchProp(c, el, b, track);
+      continue;
+    }
     const ph = phases(b);
     const from = propAt(c, el.id, b.start);
     const land = b.start + ph.antic + ph.action;
@@ -950,6 +1086,76 @@ function compileProp(c: Compiled, el: AnimElement): PropTrack {
   }
   return track;
 }
+const GRAVITY = 9.81;
+const STEP = 1 / 60;
+/** An object while a rig beat has it: carried, struck, pushed or caught by the solver, then left to gravity, the floor and friction. */
+function touchProp(c: Compiled, el: AnimElement, b: Beat, track: PropTrack): void {
+  const solved = c.rigs.get(b.id);
+  const o = originOf(c, b);
+  const t = b.rig!.touch!;
+  if (!solved || !o || (!solved.thing && solved.grab === undefined)) return;
+  const moment = (x: number) => b.start + rigMoment(b, solved.secs, x);
+  const was = (x: number) => propAt(c, el.id, x);
+  const r = el.size[1] / 2;
+  if (solved.grab !== undefined) {
+    const hand = t.limb === "handL" ? "handL" : "handR";
+    const hold: Attach = { to: b.el, ball: hand };
+    const at = moment(solved.grab);
+    if (t.kind === "catch") {
+      // It leaves whatever it was doing in time to reach the hand, on the arc gravity gives it.
+      const seg = track.segs.filter((s) => s.t0 <= b.start).at(-1)!;
+      const t0 = Math.max(b.start, at - 1.1, seg.loose ?? -1e9);
+      const a = was(t0);
+      const z = heldAt(c, hold, el, at);
+      const T = Math.max(0.05, at - t0);
+      if (dist(a.p, z) > 0.05) track.segs.push({ t0, t1: at, at: (x) => ({ p: add(lerp3(a.p, z, x / T), [0, 0.5 * GRAVITY * x * (T - x), 0]), spin: a.spin + x * 6 }) });
+    }
+    track.segs.push({ t0: at, t1: at, attach: hold });
+    return;
+  }
+  const time = rigTime(b, solved.secs);
+  const dur = phases(b).dur;
+  const start = was(b.start - 1e-4);
+  const world = (x: number): Vec3 => add(o.root, rotY(solved.thing!(time(x)), o.yaw), o.height);
+  // From where it was to where the solver has it, so nothing jumps.
+  const gap = sub(start.p, world(0));
+  const inHand = (x: number): Vec3 => add(world(x), gap, 1 - smooth(x / 0.25));
+  const round = el.shape === "sphere";
+  const pts: { p: Vec3; spin: number }[] = [];
+  const n = Math.ceil(dur / STEP);
+  let spin = start.spin;
+  const roll = (p: Vec3, q: Vec3) => (round ? (Math.hypot(p[0] - q[0], p[2] - q[2]) / Math.max(0.05, r)) * (p[0] < q[0] ? -1 : 1) : 0);
+  for (let i = 0; i <= n; i++) {
+    const p = inHand(Math.min(dur, i * STEP));
+    if (i) spin += roll(p, pts[i - 1].p);
+    pts.push({ p, spin });
+  }
+  let v = sub(pts[n].p, pts[Math.max(0, n - 2)].p).map((x) => x / (2 * STEP)) as Vec3;
+  let p = pts[n].p;
+  const floor = o.root[1] + r;
+  for (let i = 0; i < 480 && (Math.hypot(...v) > 0.04 || p[1] > floor + 0.01); i++) {
+    v = [v[0], v[1] - GRAVITY * STEP, v[2]];
+    let q = add(p, v, STEP);
+    if (q[1] < floor) {
+      const hard = v[1] < -0.5;
+      const keep = round ? (hard ? 0.86 : 1 - 0.7 * STEP) : hard ? 0.5 : Math.max(0, 1 - (0.5 * GRAVITY * STEP) / Math.max(0.01, Math.hypot(v[0], v[2])));
+      v = [v[0] * keep, hard ? -v[1] * (round ? 0.55 : 0.15) : 0, v[2] * keep];
+      if (hard) track.impacts.push({ t: b.start + (n + i) * STEP, strength: Math.min(0.8, -v[1] * 0.12 + 0.2) });
+      q = [q[0], floor, q[2]];
+    }
+    spin += roll(q, p);
+    p = q;
+    pts.push({ p, spin });
+  }
+  track.segs.push({
+    t0: b.start, t1: b.start + (pts.length - 1) * STEP, beat: b, loose: solved.release === undefined ? undefined : moment(solved.release),
+    at: (x) => {
+      const u = clamp(x / STEP, 0, pts.length - 1);
+      const i = Math.min(pts.length - 2, Math.floor(u));
+      return { p: lerp3(pts[i].p, pts[i + 1].p, u - i), spin: pts[i].spin + (pts[i + 1].spin - pts[i].spin) * (u - i) };
+    },
+  });
+}
 function bounceTimes(hops = 4): number[] {
   const T = Array.from({ length: hops }, (_, i) => (i === 0 ? 1 : 2 * Math.sqrt(0.55 ** i)));
   const all = T.reduce((a, b) => a + b, 0);
@@ -958,10 +1164,17 @@ function bounceTimes(hops = 4): number[] {
 }
 
 export function compile(doc: AnimDoc): Compiled {
-  const c: Compiled = { doc, tracks: new Map(), keys: new Map() };
-  for (const el of doc.elements) if (el.kind === "character") c.tracks.set(el.id, compileCharacter(doc, el, c.keys));
-  for (const el of doc.elements) if (el.kind === "prop") compileProp(c, el);
-  return c;
+  // A hand meets an object where the object is, and the object goes where the hand sent it: with every beat that
+  // touches something, what comes after it is worked out once more.
+  const touches = doc.beats.filter((b) => b.rig?.touch).length;
+  let before: Compiled | null = null;
+  for (let i = 0; ; i++) {
+    const c: Compiled = { doc, tracks: new Map(), keys: new Map(), rigs: new Map() };
+    for (const el of doc.elements) if (el.kind === "character") c.tracks.set(el.id, compileCharacter(c, el, before));
+    for (const el of doc.elements) if (el.kind === "prop") compileProp(c, el);
+    if (i >= Math.min(touches, 6)) return c;
+    before = c;
+  }
 }
 
 /* ───────────── evaluate ───────────── */
@@ -984,6 +1197,8 @@ export interface BodyState {
   headPitch: number;
   height: number;
   rig: Rig;
+  /** Set while the whole body is turned over, as in a flip or lying down. */
+  over?: Over;
   beat?: Beat;
 }
 
@@ -1132,7 +1347,7 @@ export function bodyAt(c: Compiled, id: string, t: number, still = false): BodyS
   const ahead = rawAt(tr.segs, t + 0.04).raw.yaw;
   const behind = rawAt(tr.segs, t - Math.min(0.05, dt * 2.4)).raw.yaw;
   const cut = Math.abs(ahead - raw.yaw) > 60;
-  return { balls, root: raw.root, yaw: raw.yaw, chestYaw: behind + raw.twist, headYaw: (cut ? raw.yaw : ahead) + raw.twist * 0.3 + look[0], headPitch: look[1], height: H, rig, beat: t < seg.t1 ? seg.beat : undefined };
+  return { balls, root: raw.root, yaw: raw.yaw, chestYaw: behind + raw.twist, headYaw: (cut ? raw.yaw : ahead) + raw.twist * 0.3 + look[0], headPitch: look[1], height: H, rig, over: raw.over, beat: t < seg.t1 ? seg.beat : undefined };
 }
 
 export function propAt(c: Compiled, id: string, t: number): { p: Vec3; spin: number; squash: number; held: boolean } {
@@ -1214,6 +1429,7 @@ function hintFor(s: BodyState, j: Joint): Vec3 {
   const side = j.endsWith("L") ? 1 : -1;
   if (j.startsWith("elbow")) return [side * 0.55, -0.45, -0.7];
   const foot = s.balls[j === "kneeL" ? "footL" : "footR"].p;
+  if (s.over) return [side * 0.35, 0.15, 1];
   const v = rotY(sub(foot, s.balls.hips.p), -s.yaw).map((n) => n / s.height);
   const behind = smooth((-v[2] - 0.04) / 0.1) * smooth((0.44 + v[1]) / 0.1);
   return lerp3([side * 0.35, 0.15, 1], [side * 0.12, -1, 0.45], behind);
@@ -1225,15 +1441,15 @@ export function limbs(s: BodyState, wide = 1): Limbs {
     const [up, fwd] = s.rig[side];
     // A raised arm takes its shoulder along.
     const lift = clamp(((s.balls[`hand${side}`].p[1] - chest.p[1]) / H - 0.05) * 0.14, 0, 0.045);
-    return add(chest.p, rotY([(side === "L" ? 1 : -1) * 0.118 * wide, 0.04 + up + lift, fwd], s.chestYaw), H);
+    return add(chest.p, overturn(rotY([(side === "L" ? 1 : -1) * 0.118 * wide, 0.04 + up + (s.over ? 0 : lift), fwd], s.chestYaw), s.over), H);
   };
-  const socket = (side: 1 | -1) => add(hips.p, rotY([side * 0.07 * wide, -0.03, 0], s.yaw), H);
+  const socket = (side: 1 | -1) => add(hips.p, overturn(rotY([side * 0.07 * wide, -0.03, 0], s.yaw), s.over), H);
   const out = { shoulderL: shoulder("L"), shoulderR: shoulder("R"), hipL: socket(1), hipR: socket(-1) } as Limbs;
   for (const j of JOINTS) {
     const arm = j.startsWith("elbow");
     const side = j.endsWith("L") ? "L" : "R";
     const { v, k } = s.rig.bends[j];
-    const hint = rotY(lerp3(hintFor(s, j), v, k), arm ? s.chestYaw : s.yaw);
+    const hint = overturn(rotY(lerp3(hintFor(s, j), v, k), arm ? s.chestYaw : s.yaw), s.over);
     const p = bend(out[`${arm ? "shoulder" : "hip"}${side}`], s.balls[`${arm ? "hand" : "foot"}${side}`].p, (arm ? 0.2 : 0.23) * H, (arm ? 0.2 : 0.22) * H, hint);
     // A knee rests on the ground, never in it.
     if (!arm) p[1] = Math.max(p[1], s.root[1] + 0.045 * H);

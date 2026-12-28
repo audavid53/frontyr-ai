@@ -7,6 +7,11 @@ import { POSES, type PoseId } from "./poses";
 import { BALLS, STYLES, type AnimElement } from "./types";
 
 export const PRINCIPLES: { title: string; text: string }[] = [
+  { title: "Movement first, poses second", text: "Ask where the energy comes from, where it goes and what is left of it. A wind-up stores it, the action spends it, the settle uses up the rest. If the wind-up is shallow the action is small. Direct the energy and the poses follow." },
+  { title: "One beat, one action", text: "A complicated passage is a chain of simple actions, each with its own wind-up, release and settle. The end of one is the beginning of the next, and what is left of a landing goes into the next jump." },
+  { title: "Favour one end", text: "Motion that spends equal time everywhere is dull. Linger in the wind-up and then go, or be there at once and ease in. Choose which drawing the audience should remember and give it the frames." },
+  { title: "Smooth for acting, stepped for impact", text: "Acclaimed stylized films do not move everything the same way. Quiet scenes play smoothly. Heightened action drops to a new drawing every second, third or fourth frame, holds the strong pose and leaves out the blur, so each drawing reads like a panel. Change the rate for a reason and change it back." },
+  { title: "Everyone has their own rhythm", text: "Two characters should never share a beat. A heavy one spends long in the wind-up and settles once. A nervous one has short wind-ups and never quite stops. Rhythm tells them apart before the design does." },
   { title: "Few poses, each one a drawing", text: "Tell the beat in three to six whole-body poses that could stand alone as a comic strip. If a pose can be taken out and the story still reads, take it out. The in-betweens, the lag and the arcs are worked out from the poses." },
   { title: "Push the pose, then the opposite", text: "One clear line runs from the feet through the spine to the head: curved forward, curved back or leaning. Emphasis comes from the change between two poses, so bend one way before you bend the other. Fold before you stretch, go small before you go big." },
   { title: "Squash and stretch the whole pose", text: "An impact is a pose where hips, chest and head crowd together and the shoulders rise. A burst is a pose where they pull apart in one long line. Save the biggest one for the moment the beat is about." },
@@ -42,6 +47,7 @@ The person directing may not be an animator. "Character sits" is a complete requ
 3. Which one moment is the beat about? That pose gets the most stretch or squash and the clearest change of speed.
 4. What small business before or after shows who they are?
 5. Which part leads, and what do the shoulders do?
+6. Where does the energy come from, and how much is left at the end?
 Stay inside what was asked: add attitude and business, not plot. When the direction is specific, follow it exactly.
 
 MANNERS (how kinds of people do anything)
@@ -55,6 +61,17 @@ NUMBERS
 - Walk 1.4 m/s, run 5 m/s, sneak 0.6 m/s.
 - Wind-up 0.1 to 0.2 s when quick, 0.3 to 0.6 s when heavy or elegant. A hit or a drop onto a seat 0.13 to 0.25 s. The squash after it comes 0.06 to 0.15 s later. Coming back from it 0.35 to 0.9 s.
 - Hold the pose that matters 0.3 s or more.
+
+PHYSICAL ACTIONS (move "rig")
+- Draw three stances: windup, action (only on the ground) and end. The start is wherever the body is. Springs, weight and gravity make the rest, including the timing: the seconds you give are replaced.
+- The same units and axes as key poses. Give hips, head, hands and feet. The chest, elbows and knees follow.
+- The wind-up goes against the action. For a jump the hips sink to .26 to .32 and .06 to .12 back over planted feet, the head comes forward to about .17 ahead and .63 up, the hands go behind. Deeper stores more: .40 is a hop, .24 is all it has.
+- For a hit, turn the hips away 30 to 60 degrees, take the hand or foot back and lift the front foot. The action is the frame of contact: hips turned through, weight on the front foot, the limb at full reach. Measure the distance: the hand gets .5 from the chest, the foot .5 from the hips.
+- In the air, the end pose is the landing: feet where they land, on top of a thing if it lands on it. Jump distance up to about 1.6 body heights, a step in an action up to .7.
+- touch names the object and the limb: hit, push (both hands, stand .4 in front of its face), throw (must already be in that hand), catch, pick. The object then moves by itself.
+- snap .3 for cartoon action, 0 for weight, -.3 for menace. Hold the wind-up 1 to 4 frames, the action 0 to 6 when it is the drawing to remember.
+- A fall: draw the last thing the body tries, then set fall.
+- Chain beats of this kind so each starts while the last one settles, about half way through.
 
 DRAWING KEY POSES
 - 3 to 6 poses for a beat. Up to 8 only when the action truly has more parts. Never add a pose just to smooth something.

@@ -3,8 +3,8 @@
 // "dots" show the tracked balls themselves. Every shape is placed from lib/beats/engine.ts each frame.
 import { useRef } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { CylinderGeometry, DoubleSide, Euler, Group, Matrix4, Mesh, SphereGeometry, Vector3 } from "three";
-import { ballAt, bodyAt, cutAge, faceAt, limbs, rotY, trail, type BallState } from "@/lib/beats/engine";
+import { CylinderGeometry, DoubleSide, Euler, Group, Matrix4, Mesh, Quaternion, SphereGeometry, Vector3 } from "three";
+import { ballAt, bodyAt, cutAge, faceAt, limbs, overturn, rotY as spin, trail, type BallState } from "@/lib/beats/engine";
 import { drawnAt } from "@/lib/beats/make";
 import { BALL_COLOR, BALLS, type AnimElement, type Ball } from "@/lib/beats/types";
 import type { Vec3 } from "@/lib/types";
@@ -63,15 +63,16 @@ const LIMB = ["armL1", "armL2", "armR1", "armR2", "legL1", "legL2", "legR1", "le
 const JOINT = ["shoulderL", "shoulderR", "elbowL", "elbowR", "hipL", "hipR", "kneeL", "kneeR"] as const;
 
 /** The body exactly as drawn, while its beat is being posed and nothing plays. */
-export const isPosing = (el: string, beats: { id: string; el: string; poses?: unknown[] }[]) => {
-  const { layer, sel, mode } = useView.getState();
-  return !!layer && mode === "action" && !usePlayer.getState().playing && sel?.kind === "beat" && beats.some((b) => b.id === sel.id && b.el === el && b.poses);
+export const isPosing = (el: string, beats: { id: string; el: string; poses?: unknown[]; rig?: unknown }[]) => {
+  const { layer, tab, sel, mode } = useView.getState();
+  return (!!layer || !!tab) && mode === "action" && !usePlayer.getState().playing && sel?.kind === "beat" && beats.some((b) => b.id === sel.id && b.el === el && (tab ? b.rig : b.poses));
 };
 const DEG = Math.PI / 180;
 const e1 = new Euler();
 const x1 = new Vector3();
 const y1 = new Vector3();
 const z1 = new Vector3();
+const q1 = new Quaternion();
 
 export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimElement; selected: boolean; onSelect: () => void; onBallDown?: (ball: Ball, e: ThreeEvent<PointerEvent>) => void }) {
   const { compiled, doc } = useEditorApi();
@@ -91,10 +92,13 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
   const wide = BUILD[el.build];
 
   useFrame(() => {
-    const t = drawnAt(doc, usePlayer.getState().t);
-    const s = bodyAt(compiled, el.id, t, isPosing(el.id, doc.beats));
+    const posing = isPosing(el.id, doc.beats);
+    const t = posing ? usePlayer.getState().t : drawnAt(doc, usePlayer.getState().t, el.id);
+    const s = bodyAt(compiled, el.id, t, posing);
     if (!s) return;
     const H = s.height;
+    /** The body's own directions in the world, also while it is upside down. */
+    const rotY = (v: Vec3, deg: number) => overturn(spin(v, deg), s.over);
     const get = (k: string) => parts.current.get(k);
     for (const b of BALLS) {
       const m = get(b);
@@ -116,9 +120,10 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
           const off = Math.min(1, Math.max(0, (p[1] - s.root[1]) / H - 0.05) / 0.08);
           const f = rotY([0, 0, 1], s.yaw);
           const d = x1.set(p[0] - l[`knee${side}`][0], p[1] - l[`knee${side}`][1], p[2] - l[`knee${side}`][2]).normalize();
-          z1.set(f[0], 0.6, f[2]);
+          const u = overturn([0, 1, 0], s.over);
+          z1.set(f[0] + u[0] * 0.6, f[1] + u[1] * 0.6, f[2] + u[2] * 0.6);
           z1.addScaledVector(d, -z1.dot(d)).normalize().lerp(v1.set(...f), 1 - off).normalize();
-          y1.set(0, 1, 0).addScaledVector(z1, -z1.y).normalize();
+          y1.set(...u).addScaledVector(z1, -z1.dot(v1.set(...u))).normalize();
           x1.crossVectors(y1, z1);
           foot.matrix.multiply(m1.makeBasis(x1, y1, z1)).multiply(turned("foot")).multiply(m2.makeScale(0.95, 0.8, 1.7)).multiply(m1.makeTranslation(0, 0, 0.28));
         }
@@ -177,6 +182,7 @@ export function BallBody({ el, selected, onSelect, onBallDown }: { el: AnimEleme
       const h = s.balls.head;
       face.current.position.set(...h.p);
       face.current.rotation.set((s.headPitch * Math.PI) / 180, (s.headYaw * Math.PI) / 180, 0, "YXZ");
+      if (s.over) face.current.quaternion.premultiply(q1.setFromAxisAngle(v1.set(...s.over.ax), s.over.a));
       face.current.scale.set(H / Math.sqrt(h.squash), H * h.squash, H / Math.sqrt(h.squash));
     }
     if (sprites && eyes.current && mouth.current) {

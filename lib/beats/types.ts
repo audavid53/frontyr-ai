@@ -66,6 +66,10 @@ export interface Beat {
   drawnFor?: Intent;
   /** 0…1: how strongly contacts, solid things, balance, gravity and follow-through correct the drawn poses. */
   physics?: number;
+  /** The beat as one physical action: a wind-up, an action and an end. A spring rig works out everything between. It takes the place of the move's poses. */
+  rig?: RigMove;
+  /** A new drawing only every this many frames, for this character while the beat plays. Missing = as the style has it. */
+  on?: 2 | 3 | 4;
   /** How the direction was understood, in a sentence or two. */
   reading?: string;
   /** Motion drawn ball by ball, each with its own keys. Alone it is the whole beat; with `poses` it replaces just those balls. */
@@ -117,6 +121,47 @@ export interface BodyKey {
   bends?: Partial<Record<Joint, Vec3>>;
   /** Hands and feet turned, tipped and rolled, degrees. */
   turns?: Partial<Record<End, Vec3>>;
+}
+
+/** What the rig is pulled by. The chest, elbows and knees follow from these. */
+export const RIG_BALLS = ["hips", "head", "handL", "handR", "footL", "footR"] as const;
+export type RigBall = (typeof RIG_BALLS)[number];
+/** Body heights from the floor point the character stood on when the beat began (x = its left, y = up, z = the way it faced), and degrees turned from there. */
+export type RigPose = Record<RigBall, Vec3> & { turn: number };
+export const RIG_STAGES = ["windup", "action", "end"] as const;
+export type RigStage = (typeof RIG_STAGES)[number];
+export const FLIPS = ["front", "back", "side", "double"] as const;
+export type Flip = (typeof FLIPS)[number];
+export const TOUCHES = ["hit", "push", "throw", "catch", "pick"] as const;
+export interface RigTouch {
+  kind: (typeof TOUCHES)[number];
+  limb: End | "both";
+  /** The object it touches. */
+  with: string;
+}
+/** One physical action. Where it starts is wherever the character is, so beats join by themselves. */
+export interface RigMove {
+  windup: RigPose;
+  /** On the ground: the strongest moment, such as the fist at the end of a punch. */
+  action?: RigPose;
+  /** In the air: parts of the highest pose that were changed by hand, seen from the hips in the body's own axes. The rest is predicted. */
+  top?: Partial<Record<Exclude<RigBall, "hips">, Vec3>>;
+  end: RigPose;
+  air: boolean;
+  /** Body heights it rises in the air. Missing = whatever the wind-up is good for. */
+  rise?: number;
+  flip?: Flip;
+  /** From the action on, only weight, bones and the floor decide. */
+  fall?: boolean;
+  /** −1 lingers in the wind-up and then goes, 0 as physics has it, 1 is there at once and eases in. */
+  snap: number;
+  /** 0.3…2: strength of the springs. */
+  power: number;
+  /** The action takes this many times as long as physics gives it. Missing = 1. */
+  pace?: number;
+  /** Frames held at 24 a second. */
+  holds?: { start?: number; windup?: number; action?: number };
+  touch?: RigTouch;
 }
 
 export const AIMS = ["explain", "persuade", "confide", "tease", "refuse", "admit"] as const;

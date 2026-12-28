@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { critique, tidy } from "@/lib/beats/critique";
 import { closest, referenceWords } from "@/lib/beats/library";
 import { actOut, keepLocked, readBeats } from "@/lib/beats/direct";
+import { isAction } from "@/lib/beats/actions";
 import { compile } from "@/lib/beats/engine";
 import { sceneWords } from "@/lib/beats/scene-words";
 import type { AnimDoc, Beat } from "@/lib/beats/types";
@@ -68,12 +69,18 @@ async function photograph(times: number[]): Promise<string | null> {
 }
 
 const withBeats = (doc: AnimDoc, beats: Beat[], replaced?: string): AnimDoc => ({ ...doc, beats: [...doc.beats.filter((b) => b.id !== replaced), ...beats] });
+/** Physical actions get their physics: strength for the job, timing, and what follows on moves along. */
+const actAll = (doc: AnimDoc, beats: Beat[]) => {
+  if (!beats.some((b) => b.rig || (isAction(b.move) && !b.poses))) return beats;
+  const words = new Map(beats.map((b) => [b.id, b.text]));
+  return actOut(doc, beats.map((b) => ({ ...b, text: `${b.label}. ${b.action}` }))).map((b) => ({ ...b, text: words.get(b.id) ?? b.text }));
+};
 const notesOn = (doc: AnimDoc, beats: Beat[], aspect: number) => {
   const c = compile(doc);
   return beats.flatMap((b) => critique(c, b, aspect).map((n) => `${b.label}, second ${n.t.toFixed(2)}: ${n.text}`)).slice(0, 24);
 };
 /** The motion as the AI wrote it, without the parts it has no use for. */
-const asWritten = (beats: Beat[]) => JSON.stringify(beats.map(({ el, label, start, dur, antic, settle, move, poses, path, turn, speech, intent, face, weight, spacing, arc, secondary, reading }) => ({ el, label, start, dur, antic: antic.secs, settle: settle.secs, move, reading, poses: poses?.map((p) => ({ ...p, id: undefined, at: Math.round(p.t * dur * 100) / 100, t: undefined })), path: poses ? undefined : path, turn, speech, intent, face, weight, spacing: poses ? undefined : spacing, arc, secondaryAmount: secondary.amount })));
+const asWritten = (beats: Beat[]) => JSON.stringify(beats.map(({ el, label, start, dur, antic, settle, move, poses, rig, on, path, turn, speech, intent, face, weight, spacing, arc, secondary, reading }) => ({ el, label, start, dur, antic: antic.secs, settle: settle.secs, move: rig ? "rig" : move, rig, drawings: on, reading, poses: poses?.map((p) => ({ ...p, id: undefined, at: Math.round(p.t * dur * 100) / 100, t: undefined })), path: poses || rig ? undefined : path, turn, speech, intent, face, weight, spacing: poses || rig ? undefined : spacing, arc, secondaryAmount: secondary.amount })));
 
 export async function writeBeats(doc: AnimDoc, text: string, who: string, start: number, on: Stage, rewrite?: Beat): Promise<Written> {
   const name = (id: string) => doc.elements.find((e) => e.id === id)?.name ?? id;
@@ -102,8 +109,9 @@ export async function writeBeats(doc: AnimDoc, text: string, who: string, start:
         const c = compile(withBeats(base, beats));
         return beats.map((b) => tidy(b, critique(c, b, on.aspect)));
       };
-      const found = notesOn(withBeats(base, r.data), r.data, on.aspect).length;
-      const first = found ? fix(r.data) : r.data;
+      const drawn = actAll(base, r.data);
+      const found = notesOn(withBeats(base, drawn), drawn, on.aspect).length;
+      const first = found ? fix(drawn) : drawn;
       const notes = notesOn(withBeats(base, first), first, on.aspect);
       if (notes.length < 2) return { beats: first, offline: false, found, left: notes.length };
       // One redraw, with its own frames in front of it. The better of the two is kept.
@@ -116,7 +124,7 @@ export async function writeBeats(doc: AnimDoc, text: string, who: string, start:
         const sheet = await photograph(Array.from({ length: 9 }, (_, i) => from + ((to - from) * i) / 8));
         on.show?.(null);
         const again = await api<{ offline: boolean; data: Beat[] }>("/api/ai/beats", { ...ask, pictures: sheet ? [sheet] : [], fix: { beats: asWritten(first).slice(0, 120_000), notes: notes.map((n) => n.slice(0, 300)) } });
-        const second = again.data.length ? fix(again.data) : [];
+        const second = again.data.length ? fix(actAll(base, again.data)) : [];
         const left = second.length ? notesOn(withBeats(base, second), second, on.aspect).length : Infinity;
         if (left < notes.length) return { beats: second, offline: false, found, left };
       } catch {
@@ -134,14 +142,16 @@ export async function writeBeats(doc: AnimDoc, text: string, who: string, start:
 }
 
 /** One beat written again from its words. Locked layers stay exactly as they are. */
-export async function rewriteBeat(doc: AnimDoc, b: Beat, text: string, on: Stage): Promise<Omit<Written, "beats"> & { beat: Beat | null }> {
+export async function rewriteBeat(doc: AnimDoc, b: Beat, text: string, on: Stage): Promise<Omit<Written, "beats"> & { beat: Beat | null; extra: Beat[] }> {
   const { beats, ...rest } = await writeBeats(doc, text, b.el, b.start, on, b);
-  const next = beats.find((x) => x.el === b.el);
+  const mine = beats.filter((x) => x.el === b.el);
+  // A walk up to the thing may come first. The action is what replaces the beat.
+  const next = mine.find((x) => x.rig || x.poses) ?? mine[0];
   // The words may not say how it ends: the same move then keeps the ending it had.
-  if (next && !next.poses && next.move === b.move && !next.settle.pose) next.settle = { ...next.settle, pose: b.settle.pose };
+  if (next && !next.poses && !next.rig && next.move === b.move && !next.settle.pose) next.settle = { ...next.settle, pose: b.settle.pose };
   // A line someone typed is never lost to a rewrite.
   if (next && !next.speech?.line && b.speech?.line) next.speech = b.speech;
-  return { ...rest, beat: next ? keepLocked(b, { ...next, text, start: b.start, catchBy: next.catchBy ?? b.catchBy }) : null };
+  return { ...rest, beat: next ? keepLocked(b, { ...next, text, start: next.start, catchBy: next.catchBy ?? b.catchBy }) : null, extra: beats.filter((x) => x !== next) };
 }
 
 /** One pose of a beat drawn again from words. The others, and all the timing, stay as they are. */
