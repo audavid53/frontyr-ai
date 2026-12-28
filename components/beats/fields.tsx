@@ -1,9 +1,72 @@
 "use client";
 // Small controls shared by the side panel and the inspector.
-import { useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { CaretDown } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 
+const Folded = createContext(false);
+/** Everything one can do without. Inside it, each section is one line until it is opened. */
+export function FineTune({ children, title = "Fine-tune" }: { children: React.ReactNode; title?: string }) {
+  return (
+    <details className="group/fine">
+      <summary className="flex h-12 cursor-pointer list-none items-center border-b border-border px-4 text-[13px] font-bold hover:bg-black/[0.03] [&::-webkit-details-marker]:hidden">
+        <span className="flex-1">{title}</span>
+        <CaretDown weight="bold" className="size-3.5 transition group-open/fine:rotate-180" />
+      </summary>
+      <div className="bg-black/[0.015]">
+        <Folded.Provider value>{children}</Folded.Provider>
+      </div>
+    </details>
+  );
+}
+
+/** A button with a small panel over the page. Escape or a press elsewhere closes it. */
+export function Popover({ button, label, children, className, up }: { button: React.ReactNode; label: string; children: (close: () => void) => React.ReactNode; className?: string; up?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative shrink-0">
+      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 items-center gap-1 rounded-full bg-muted px-3 text-xs font-semibold hover:bg-black/10">
+        {button}
+      </button>
+      {open ? (
+        <div role="dialog" aria-label={label} className={cn("absolute right-0 z-50 max-h-[60dvh] overflow-y-auto rounded-2xl bg-white p-2.5 shadow-card ring-1 ring-black/10", up ? "bottom-10" : "top-10", className)}>
+          {children(() => setOpen(false))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function Section({ title, actions, children, className }: { title: string; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
+  if (useContext(Folded))
+    return (
+      <details className={cn("group border-b border-border", className)}>
+        <summary className="flex h-10 cursor-pointer list-none items-center px-4 text-[13px] font-semibold hover:bg-black/[0.03] [&::-webkit-details-marker]:hidden">
+          <span className="flex-1">{title}</span>
+          <CaretDown weight="bold" className="size-3 text-foreground/50 transition group-open:rotate-180" />
+        </summary>
+        <div className="px-4 pb-3.5">
+          {actions ? <div className="flex justify-end">{actions}</div> : null}
+          {children}
+        </div>
+      </details>
+    );
   return (
     <section className={cn("border-b border-border px-4 py-3.5", className)}>
       <header className="mb-2 flex min-h-7 items-center gap-1">

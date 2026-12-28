@@ -3,6 +3,8 @@
 import { clamp } from "@/lib/utils";
 import type { Project, Vec3 } from "@/lib/types";
 import { actSit } from "./acting";
+import { isAction, rigBeat } from "./actions";
+import { foldOver } from "./rig";
 import { compile, TEMPO } from "./engine";
 import { rephase } from "./pose-tools";
 import { makeBeat, makeElement, makeShot, ELEMENT_COLORS } from "./make";
@@ -61,6 +63,23 @@ export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, t
   const b = structuredClone(beat);
   const m = moveOf(b.move);
   const pick = <T,>(list: readonly T[]) => list[take % list.length];
+  if (b.rig) {
+    const r = b.rig;
+    // Another take of the same action: the wind-up deeper or shallower, the snap or the strength changed. The physics does the rest.
+    if (layer === "pose") {
+      const k = pick([1.25, 0.8, 1.45]);
+      const low = b.rig.windup.hips[1];
+      const to = clamp(0.47 - (0.47 - low) * k, 0.2, 0.5);
+      r.windup = foldOver({ ...r.windup, hips: [r.windup.hips[0], round3(to), round3(r.windup.hips[2] * k)] }, b.weight);
+    }
+    if (layer === "timing") r.holds = { ...r.holds, ...pick([{ windup: 4 }, { action: 4 }, { windup: 0, action: 0 }]) };
+    if (layer === "spacing" || layer === "arcs" || layer === "secondary") r.snap = pick([0.45, -0.4, 0]);
+    if (layer === "weight" || layer === "path") {
+      if (layer === "weight") b.weight = round(clamp(b.weight + pick([0.3, -0.3, 0.15]), 0, 1));
+      else r.power = round(clamp(r.power * pick([1.2, 0.85, 1.4]), 0.3, 3));
+    }
+    if (layer !== "intent") return b;
+  }
   if (layer === "timing" && b.poses) {
     // Whole beat quicker or slower, and another balance between getting ready and coming to rest.
     const [k, a, z] = pick([[0.8, 1, 1], [1.25, 1.3, 1], [1, 1.4, 0.8], [1, 0.7, 1.25]] as const);
@@ -141,15 +160,29 @@ export function easeByRole(b: Beat, take = 0): NonNullable<Beat["poses"]> {
   });
 }
 
-/** Plain readings turned into acting where the app knows how: sitting takes the character's manner and the seat that is there. */
+/** How far into the settle of one action the next one may start: what is left of the landing goes into it. */
+const RUN_ON = 0.45;
+/** Plain readings turned into acting where the app knows how: a single action goes to the physics rig, sitting takes the character's manner and the seat that is there. */
 export function actOut(doc: AnimDoc, beats: Beat[]): Beat[] {
   const out: Beat[] = [];
+  /** The last whole-body beat of each element, as it was read and as it is now. */
+  const body = new Map<string, { was: Beat; now: Beat }>();
+  let moved = 0;
   for (const b of beats) {
-    const last = out.filter((x) => x.el === b.el).at(-1);
+    const whole = moveOf(b.move).region === "body";
+    const last = body.get(b.el);
+    let start = b.start + moved;
     // A performance is as long as it is: what follows on waits for it.
-    const start = last?.poses && b.start < last.start + last.dur && moveOf(b.move).region === "body" ? last.start + last.dur : b.start;
-    const placed = { ...b, start };
-    out.push(b.move === "sit" ? actSit(compile({ ...doc, beats: [...doc.beats, ...out] }), placed) : placed);
+    if (whole && last && b.start >= last.was.start + last.was.dur - 0.05) {
+      const flows = last.now.rig && !last.now.rig.fall && (b.rig || isAction(b.move));
+      start = last.now.start + last.now.dur - (flows ? last.now.settle.secs * RUN_ON : 0);
+    } else if (whole && last?.now.poses) start = Math.max(start, last.now.start + last.now.dur);
+    const placed = { ...b, start: Math.max(0, Math.round(start * 1000) / 1000) };
+    const all = { ...doc, beats: [...doc.beats, ...out] };
+    const made = b.rig || isAction(b.move) ? rigBeat(all, placed) : [b.move === "sit" ? actSit(compile(all), placed) : placed];
+    out.push(...made);
+    if (whole) body.set(b.el, { was: b, now: made.at(-1)! });
+    moved = made.at(-1)!.start - b.start;
   }
   return out;
 }
@@ -164,9 +197,11 @@ export function suggestAll(beat: Beat, el: AnimElement | undefined, take = 0): B
 export function keepLocked(old: Beat, next: Beat): Beat {
   const out = { ...next, id: old.id, el: old.el, locks: old.locks };
   for (const l of old.locks ?? []) {
-    if (l === "pose") Object.assign(out, { move: old.move, poses: old.poses, drawnFor: old.drawnFor, physics: old.physics, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
+    if (l === "pose") Object.assign(out, { move: old.move, poses: old.poses, rig: old.rig, drawnFor: old.drawnFor, physics: old.physics, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
     if (l === "timing") Object.assign(out, { start: old.start, dur: old.dur, antic: { ...out.antic, secs: old.antic.secs }, settle: { ...out.settle, secs: old.settle.secs } });
-    if (l === "path") Object.assign(out, { path: old.path, turn: old.turn });
+    // How far and which way a rig beat goes is where its end pose stands.
+    if (l === "path" && out.rig && old.rig) out.rig = { ...out.rig, end: old.rig.end };
+    if (l === "path" && !old.rig) Object.assign(out, { path: old.path, turn: old.turn });
     if (l === "arcs") Object.assign(out, old.free ? { ...(old.poses ? {} : { free: old.free }), arc: old.arc } : { arc: old.arc });
     if (l === "spacing") {
       out.spacing = old.spacing;
@@ -200,13 +235,16 @@ const forms = (v: string) => {
 const VERBS = MOVES.flatMap((m) => m.verbs.map((v) => ({ m, re: new RegExp(forms(v), "i"), len: v.length }))).sort((a, b) => b.len - a.len);
 
 function readVerb(text: string, prop: boolean) {
+  return verbIn(text, prop)?.id;
+}
+function verbIn(text: string, prop: boolean) {
   let best: { id: string; at: number } | null = null;
   for (const { m, re } of VERBS) {
     if ((m.region === "prop") !== prop) continue;
     const at = text.search(re);
     if (at >= 0 && (!best || at < best.at)) best = { id: m.id, at };
   }
-  return best?.id;
+  return best;
 }
 const number = (text: string, re: RegExp) => {
   const m = text.match(re);
@@ -252,8 +290,10 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
     const said = lines[Number(clause.match(/§(\d+)§/)?.[1] ?? -1)];
     const raw = clause.replace(/\s*§\d+§\s*/g, " ").trim();
     const c = raw.toLowerCase();
-    // The first name in the clause is the one who acts.
-    const named = doc.elements.map((e) => ({ e, at: c.indexOf(e.name.toLowerCase()) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]?.e;
+    // The first name in the clause is the one who acts, unless something is done to it: "kicks the ball".
+    const first = doc.elements.map((e) => ({ e, at: c.search(new RegExp(`\\b${e.name.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".")}\\b`, "u")) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
+    const done = doc.elements.find((e) => e.id === who)?.kind === "character" ? verbIn(c, false) : null;
+    const named = first && done && done.at < first.at ? undefined : first?.e;
     if (named) who = named.id;
     const actor = doc.elements.find((e) => e.id === who);
     const verb = readVerb(c, actor?.kind === "prop");
@@ -272,6 +312,12 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
         last.text += `, ${raw}`;
         fit(last, c);
       }
+      continue;
+    }
+    if (id === "fall" && last?.move === "fall" && last.el === who) {
+      // "Trips and falls" is one fall.
+      last.text += ` and ${raw}`;
+      last.action = last.label = last.text;
       continue;
     }
     const together = /^(?:while|meanwhile|as)\b/.test(c) && last;

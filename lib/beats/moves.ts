@@ -73,7 +73,7 @@ export const MOVES: Move[] = [
     words: { antic: "Sinks, arms swing back.", action: "Jumps", settle: "Lands toes first, sinks into a crouch, comes up.", force: "Both feet push off the ground." },
   }),
   move({
-    id: "leap", label: "Leap aside", group: "Travel", verbs: ["leap", "spring", "swing off", "push off", "lunge", "dive"], airborne: true, impact: 1, sided: true, turnBy: 0.2, end: "present",
+    id: "leap", label: "Leap aside", group: "Travel", verbs: ["leap", "spring", "swing off", "push off"], airborne: true, impact: 1, sided: true, turnBy: 0.2, end: "present",
     keys: [k("antic", 0.8, "trunk-push"), k("action", 0.2, "launch"), k("action", 0.6, "split"), k("action", 0.87, "land-reach"), k("settle", 0.08, "contact"), k("settle", 0.29, "low", { byWeight: true }), k("settle", 0.53, "rise-tall"), k("settle", 0.8, "dip")],
     dur: 1.25, antic: 0.12, settle: 0.75, path: "arc", to: [1.4, 0, 0], height: 0.22, spacing: "constant", driver: "hips",
     words: { antic: "Hips swing away while the hands and feet hold on.", action: "Leaps clear", settle: "Lands one foot at a time, sinks, stretches tall and drops into a pose.", force: "One foot kicks off; the hips lead." },
@@ -133,7 +133,7 @@ export const MOVES: Move[] = [
     words: { antic: "Eyes go first.", action: "Turns", settle: "The shoulders arrive last.", force: "The head leads, then chest, then hips." },
   }),
   move({
-    id: "punch", label: "Hit", group: "Body", verbs: ["punch", "hit", "strike", "kick", "smash", "slam", "swing at"], impact: 0.4, end: "stand",
+    id: "punch", label: "Punch", group: "Body", verbs: ["punch", "hit", "strike", "swing at", "jab"], impact: 0.4, end: "stand",
     keys: [k("antic", 0.8, "punch-back"), k("action", 0.5, "punch-out", { amount: 1.08 }), k("action", 1, "punch-out"), k("settle", 0.35, "punch-out", { amount: 0.85 })],
     dur: 1.1, antic: 0.4, settle: 0.5, spacing: "snap-hold", driver: "hips",
     words: { antic: "Winds up, shoulders turned away.", action: "Hits", settle: "Holds the contact, then recovers.", force: "Hips turn, then the shoulder, then the fist." },
@@ -150,6 +150,19 @@ export const MOVES: Move[] = [
     dur: 1.6, antic: 0.25, settle: 0.6,
     words: { antic: "Looks at it.", action: "Bends and takes it", settle: "Comes up with the legs.", force: "The knees bend; the back stays long." },
   }),
+  // One physical action each. The rig plays these (lib/beats/actions.ts), so they carry no key poses of their own.
+  ...([
+    ["flip", "Flip", "Travel", ["flip", "backflip", "somersault", "cartwheel"], "Sinks deep and swings the arms back.", "Tucks and turns over", "Lands on both feet and sinks.", "The legs throw the body up, the tuck spins it."],
+    ["spin-jump", "Spinning jump", "Travel", ["spin jump", "twirl", "pirouette"], "Coils away from the turn.", "Jumps and spins", "Lands and unwinds.", "The arms pull in, and the turn speeds up."],
+    ["knocked", "Knocked back", "Travel", ["get knocked", "is knocked", "is hit", "is thrown", "be knocked"], "Folds around the hit.", "Flies backwards", "Hits the ground and lies there.", "Someone else's energy."],
+    ["kick", "Kick", "Body", ["kick", "boot"], "The leg swings back, the arms open.", "Kicks through", "Steps down after the leg.", "The hip starts, the foot arrives last."],
+    ["throw", "Throw", "Body", ["throw", "pitch", "hurl", "lob", "fling", "pass"], "Turns away and lifts the front foot.", "Steps in and throws", "The arm carries on and the back foot follows.", "Foot, hip, shoulder, hand, one after the other."],
+    ["catch", "Catch", "Body", ["catch"], "Gets low, hands ready.", "Catches it", "The hand gives, then the body.", "The body soaks up what arrives."],
+    ["lunge", "Lunge and reach", "Body", ["lunge", "dive", "reach", "stab", "thrust"], "Weight goes onto the back leg.", "Lunges", "Steps back under the hips.", "The back leg drives, the hand gets there last."],
+    ["dodge", "Dodge", "Body", ["dodge", "sidestep", "evade", "swerve"], "A flick the wrong way.", "Drops aside", "Comes up, still turned to the danger.", "The hips go first, the head swings under."],
+    ["slam", "Slam down", "Body", ["slam", "smash", "pound", "hammer", "chop"], "Up on the toes, both arms high.", "Brings both arms down", "Stays folded, then comes up.", "The whole weight falls into the hands."],
+    ["stomp", "Stomp", "Body", ["stomp", "stamp"], "The knee comes up high.", "Stamps down", "The shock runs up the body.", "Gravity and the leg together."],
+  ] as const).map(([id, label, group, verbs, antic, action, settle, force]) => move({ id, label, group, verbs: [...verbs], keys: [], impact: 0.4, dur: 1.6, antic: 0.45, settle: 0.7, ...(group === "Travel" ? { airborne: true, path: "arc" as const, to: [1.2, 0, 0] as Vec3, height: 0.6 } : {}), words: { antic, action, settle, force } })),
   move({
     id: "idle", label: "Hold pose", group: "Body", verbs: ["wait", "hold", "pose", "rest", "stand still", "pause"], keys: [],
     dur: 1.5, antic: 0, settle: 0.6,
@@ -168,7 +181,7 @@ export const MOVES: Move[] = [
     words: { antic: "The elbow draws back.", action: "Points", settle: "Goes slightly past and holds.", force: "The shoulder leads the hand." },
   }),
   move({
-    id: "toss", label: "Toss and catch", group: "Arms and head", region: "arms", verbs: ["toss", "throw", "juggle", "flip"], end: "present",
+    id: "toss", label: "Toss and catch", group: "Arms and head", region: "arms", verbs: ["toss", "juggle"], end: "present",
     keys: [k("antic", 0.35, "contact"), k("antic", 0.9, "low"), k("action", 0.4, "rise-tall"), k("action", 1, "dip"), k("settle", 0.4, "present", { amount: 1.06 })],
     dur: 0.7, antic: 0.2, settle: 0.12, driver: "chest", spacing: "constant",
     words: { antic: "The hands dip with the landing.", action: "Tosses it up", settle: "The other hand takes it and gives.", force: "The body's rise throws it." },

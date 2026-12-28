@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Chair, ChatCircle, Cube, FilmSlate, Flask, PersonSimpleRun, Plus, SignOut, Trash } from "@phosphor-icons/react";
+import { Chair, ChatCircle, Cube, Flask, MagicWand, PersonSimpleRun, SignOut, Trash, TreePalm } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -14,21 +14,27 @@ import { PaymentReturn } from "./top-up";
 import { isSample, refreshedSample, SAMPLES } from "@/lib/sample-registry";
 import { PALM_SAMPLE_ID } from "@/lib/beats/sample-palm";
 import { CHAIR_SAMPLE_ID } from "@/lib/beats/sample-chair";
+import { RUN_SAMPLE_ID } from "@/lib/beats/sample-run";
 import { SITS_SAMPLE_ID } from "@/lib/beats/sample-sits";
 import { blankAnimation } from "@/lib/beats/project";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
+import { useView } from "@/components/beats/state";
 import { pullRemoteProjects } from "@/lib/sync";
 
 const TILES: Record<string, { background: string; icon: React.ReactNode }> = {
-  [PALM_SAMPLE_ID]: { background: "linear-gradient(160deg,#ffb27a,#e4532f)", icon: <PersonSimpleRun weight="fill" /> },
+  [RUN_SAMPLE_ID]: { background: "linear-gradient(160deg,#6fe0d5,#1d8f86)", icon: <PersonSimpleRun weight="fill" /> },
+  [PALM_SAMPLE_ID]: { background: "linear-gradient(160deg,#ffb27a,#e4532f)", icon: <TreePalm weight="fill" /> },
   [CHAIR_SAMPLE_ID]: { background: "linear-gradient(160deg,#7fc6c0,#2f6f73)", icon: <ChatCircle weight="fill" /> },
   [SITS_SAMPLE_ID]: { background: "linear-gradient(160deg,#c7b2f7,#6b4fc9)", icon: <Chair weight="fill" /> },
   "sample-lab-short": { background: "linear-gradient(160deg,#b4e05a,#4e9a1a)", icon: <Flask weight="fill" /> },
 };
 
+const TRY = ["A knight kicks the ball", "She creeps up, then leaps back", "A robot pushes a heavy crate", "A boy trips and falls"];
+
 export function StudioHome() {
   const router = useRouter();
+  const [text, setText] = useState("");
   const me = useMe();
   const { projects, hydrated, put, remove } = useProjects();
   const list = useMemo(() => Object.values(projects).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [projects]);
@@ -44,9 +50,13 @@ export function StudioHome() {
     router.push(`/studio/${id}`);
   };
 
-  const newAnimation = () => {
+  /** Straight into the editor. Words come along and are generated there. */
+  const start = (words = "") => {
     const p = blankAnimation();
+    const line = words.trim().split(/[.!?\n]/)[0];
+    if (line) Object.assign(p, { idea: words.trim(), title: (line[0].toUpperCase() + line.slice(1)).slice(0, 48) });
     put(p);
+    useView.getState().set({ ask: words.trim() || null });
     router.push(`/studio/${p.id}`);
   };
 
@@ -56,7 +66,7 @@ export function StudioHome() {
   };
 
   return (
-    <div className="mx-auto min-h-dvh max-w-[520px] px-5 pb-32 pt-[max(env(safe-area-inset-top),16px)]">
+    <div className="mx-auto min-h-dvh max-w-[720px] px-5 pb-16 pt-[max(env(safe-area-inset-top),16px)]">
       <PaymentReturn />
       <header className="flex items-center justify-between">
         <Wordmark />
@@ -73,39 +83,51 @@ export function StudioHome() {
         </div>
       </header>
 
-      <h1 className="mt-6 text-[28px] font-extrabold tracking-tight">Hi {me?.user?.name?.split(" ")[0] ?? "director"}</h1>
-      <p className="text-sm text-muted-foreground">Pick up where you left off, or start something new.</p>
-
-      {me && !me.features.ai ? (
-        <div className="mt-4 rounded-2xl border border-amber/40 bg-amber/10 p-3 text-xs leading-relaxed text-[#8a5a00]">
-          <b>Offline mode.</b> No OpenAI key is configured, so generation uses built-in drafts. Add <code>OPENAI_API_KEY</code> to enable real scripts, images, voices and vision checks.
+      <h1 className="mt-[8vh] text-[32px] font-extrabold leading-tight tracking-tight">What happens?</h1>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (hydrated) start(text);
+        }}
+        className="mt-4 rounded-[22px] border-2 border-border bg-white p-3 focus-within:border-brand-500"
+      >
+        <textarea
+          aria-label="What happens?"
+          rows={2}
+          maxLength={2000}
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }}
+          placeholder="A robot jumps onto a crate, then backflips off it"
+          className="w-full resize-none bg-transparent px-1 text-lg leading-snug outline-none placeholder:text-muted-foreground"
+        />
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" disabled={!hydrated}>
+            <MagicWand weight="fill" /> {text.trim() ? "Animate it" : "Start empty"}
+          </Button>
         </div>
-      ) : null}
+      </form>
+      {text ? null : (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {TRY.map((x) => (
+            <button key={x} onClick={() => setText(x)} className="rounded-full border border-border bg-white px-3 py-1.5 text-left text-xs font-semibold hover:border-brand-400">
+              {x}
+            </button>
+          ))}
+        </div>
+      )}
+      {me && !me.features.ai ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">No OpenAI key is set, so the built-in reader understands plain actions only. Add <code>OPENAI_API_KEY</code> for acting drawn for your scene.</p> : null}
 
-      <div className="mt-5 space-y-2.5">
-        {SAMPLES.map((sm, i) => (
-          <button key={sm.id} onClick={() => openSample(sm.id)} className="flex w-full items-center gap-3 rounded-[22px] bg-white p-3 text-left shadow-sm transition active:scale-[0.99]">
-            <span className="grid size-14 place-items-center rounded-2xl text-white [&>svg]:size-7" style={{ background: TILES[sm.id]?.background ?? "linear-gradient(160deg,#d4d7db,#6b7075)" }}>
-              {TILES[sm.id]?.icon ?? <Cube weight="fill" />}
-            </span>
-            <span className="flex-1">
-              <span className="flex items-center gap-2 text-[15px] font-bold">
-                {sm.title} <Badge>Sample</Badge>
-              </span>
-              <span className="block text-xs text-muted-foreground">{sm.blurb}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <h2 className="mb-3 mt-7 text-lg font-bold">Your projects</h2>
+      {!hydrated || list.some((p) => !isSample(p.id)) ? (
+        <>
+<h2 className="mb-3 mt-9 text-sm font-bold">Your projects</h2>
       {!hydrated ? (
         <div className="h-24 animate-pulse rounded-[22px] bg-white/70" />
-      ) : list.filter((p) => !isSample(p.id)).length === 0 ? (
-        <div className="rounded-[22px] border-2 border-dashed border-brand-200 p-6 text-center text-sm text-muted-foreground">
-          <FilmSlate weight="fill" className="mx-auto mb-2 size-9 text-brand-400" />
-          No projects yet. Start with an idea.
-        </div>
       ) : (
         <ul className="space-y-2.5">
           {list
@@ -149,17 +171,26 @@ export function StudioHome() {
             })}
         </ul>
       )}
+        </>
+      ) : null}
 
-      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[520px] bg-gradient-to-t from-background via-background to-transparent px-5 pb-[max(env(safe-area-inset-bottom),18px)] pt-6">
-        <div className="flex gap-2">
-          <Button variant="primary" size="lg" className="flex-1" disabled={!hydrated} onClick={newAnimation}>
-            <Plus weight="bold" /> New animation
-          </Button>
-          <Button size="lg" onClick={() => router.push("/studio/new")}>
-            From an idea
-          </Button>
-        </div>
+      <h2 className="mb-3 mt-9 text-sm font-bold">Open an example</h2>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {SAMPLES.map((sm) => (
+          <button key={sm.id} title={sm.blurb} onClick={() => openSample(sm.id)} className="flex items-center gap-3 rounded-2xl bg-white p-2 text-left shadow-sm transition active:scale-[0.99]">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl text-white [&>svg]:size-5" style={{ background: TILES[sm.id]?.background ?? "linear-gradient(160deg,#d4d7db,#6b7075)" }}>
+              {TILES[sm.id]?.icon ?? <Cube weight="fill" />}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{sm.title}</span>
+          </button>
+        ))}
       </div>
+      <p className="mt-6 text-sm text-muted-foreground">
+        Have a whole story?{" "}
+        <Link href="/studio/new" className="font-semibold text-brand-800 underline underline-offset-2">
+          Plan it as a film, from idea to script
+        </Link>
+      </p>
     </div>
   );
 }

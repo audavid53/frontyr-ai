@@ -7,7 +7,7 @@ import { EYES, isEyes, isMouth, MOUTHS } from "./faces";
 import { makeBeat } from "./make";
 import { isMove, moveOf } from "./moves";
 import { isPose } from "./poses";
-import { AIMS, BALLS, INTENTS, LIMITS, PATHS, SPACINGS, type Ball, type Beat, type BodyKey, type Joint, type Shoulder } from "./types";
+import { AIMS, BALLS, FLIPS, INTENTS, LIMITS, PATHS, RIG_BALLS, SPACINGS, TOUCHES, type Ball, type RigBall, type RigMove, type RigPose, type Beat, type BodyKey, type Joint, type Shoulder } from "./types";
 
 const V = z.object({ x: z.number(), y: z.number(), z: z.number() });
 const Up = z.object({ up: z.number(), forward: z.number() });
@@ -23,6 +23,19 @@ export const PoseAI = z.object({
   turn: z.number(), twist: z.number().describe("shoulders against hips, degrees"),
   look: z.object({ yaw: z.number(), pitch: z.number().describe("positive looks down") }),
   elbowL: V.nullable(), elbowR: V.nullable(), kneeL: V.nullable(), kneeR: V.nullable().describe("directions, in the body's own axes"),
+});
+const Stance = z.object({ hips: V, head: V, handL: V, handR: V, footL: V, footR: V, turn: z.number().describe("degrees turned from the first facing, positive to its left") });
+export const RigAI = z.object({
+  air: z.boolean().describe("true when both feet leave the ground"),
+  windup: Stance,
+  action: Stance.nullable().describe("the strongest moment, for anything that stays on the ground; null in the air"),
+  end: Stance.describe("where the body comes to rest; in the air, also where it lands"),
+  flip: z.enum(FLIPS).nullable(),
+  fall: z.boolean().describe("true to go limp from the action on and end lying"),
+  snap: z.number().describe("-1 lingers and then goes, 0 as physics has it, 1 is there at once and eases in"),
+  holdWindup: z.number().describe("frames held in the wind-up, 0 to 12"),
+  holdAction: z.number().describe("frames held in the action or at the top, 0 to 12"),
+  touch: z.object({ kind: z.enum(TOUCHES), limb: z.enum(["handL", "handR", "footL", "footR", "both"]), with: z.string().describe("element id of an object") }).nullable(),
 });
 export const BeatsAI = z.object({
   beats: z.array(
@@ -43,7 +56,9 @@ export const BeatsAI = z.object({
       force: z.string().describe("the push-off or point of impact"),
       secondary: z.string().describe("what follows late"),
       reading: z.string().describe("how you understood the direction: who this is, what they want, which moment matters. One or two plain sentences for the director"),
-      move: z.string().describe("'poses' for acting you draw yourself, or a move id from the list"),
+      move: z.string().describe("'rig' for one physical action of the whole body, 'poses' for acting, or a move id from the list"),
+      rig: RigAI.nullable().describe("only with move 'rig'"),
+      drawings: z.number().nullable().describe("null for smooth motion; 2, 3 or 4 for a new drawing only every that many frames, for heightened action"),
       poses: z.array(PoseAI).nullable().describe("3 to 6 key poses in time order, only with move 'poses'"),
       endPose: z.string().nullable().describe("for ready-made moves: a pose id from the list"),
       path: z.object({ shape: z.enum(PATHS), to: V.describe("for ready-made moves: metres travelled in world axes: x right, y up, z towards the camera"), height: z.number(), bend: z.number() }),
@@ -84,14 +99,34 @@ export function mapPoses(list: z.infer<typeof PoseAI>[], dur: number): BodyKey[]
   return poses.length ? poses : undefined;
 }
 
+/** A physical action inside what a body can do. Objects it does not know are let go. */
+export function mapRig(a: z.infer<typeof RigAI>, props: Set<string>): RigMove {
+  const pose = (p: z.infer<typeof Stance>): RigPose => {
+    const at = (b: RigBall): Vec3 => [num(p[b].x, -12, 12, 0), num(p[b].y, b.startsWith("foot") ? 0.03 : 0.06, 8, 0.03), num(p[b].z, -12, 12, 0)];
+    const out = { turn: num(p.turn, -720, 720, 0), ...(Object.fromEntries(RIG_BALLS.map((b) => [b, at(b)])) as Record<RigBall, Vec3>) };
+    // The spine has a length: a head drawn too near or too far comes along its own line.
+    const d = out.head.map((v, i) => v - out.hips[i]);
+    const l = Math.hypot(...d);
+    const to = clamp(l, 0.28, 0.45);
+    if (l > 0.01 && l !== to) out.head = out.hips.map((v, i) => v + (d[i] / l) * to) as Vec3;
+    return out;
+  };
+  const holds = { windup: Math.round(num(a.holdWindup, 0, 24, 1)), action: Math.round(num(a.holdAction, 0, 24, 0)) };
+  return {
+    air: a.air, windup: pose(a.windup), ...(a.air ? {} : { action: pose(a.action ?? a.end) }), end: pose(a.end), snap: num(a.snap, -1, 1, 0), power: 1, holds,
+    ...(a.flip && a.air ? { flip: a.flip } : {}), ...(a.fall ? { fall: true } : {}), ...(a.touch && !a.air && props.has(a.touch.with) ? { touch: a.touch } : {}),
+  };
+}
+
 /** Beats for known elements only, with every number inside its limits and unknown moves dropped. */
 export function mapBeats(ai: BeatsAI, elements: { id: string; kind: "character" | "prop" }[], text: string): Beat[] {
   const kinds = new Map(elements.map((e) => [e.id, e.kind]));
   return ai.beats.slice(0, 40).flatMap((a) => {
     const kind = kinds.get(a.element);
     if (!kind) return [];
-    const drawn = kind === "character" && !!a.poses?.length;
-    if (!drawn && (!isMove(a.move) || (moveOf(a.move).region === "prop") !== (kind === "prop"))) return [];
+    const rig = kind === "character" && a.move === "rig" && a.rig ? mapRig(a.rig, new Set(elements.filter((e) => e.kind === "prop").map((e) => e.id))) : undefined;
+    const drawn = !rig && kind === "character" && !!a.poses?.length;
+    if (!rig && !drawn && (!isMove(a.move) || (moveOf(a.move).region === "prop") !== (kind === "prop"))) return [];
     const antic = num(a.anticipationSeconds, 0, LIMITS.phase[1]);
     const settle = num(a.settleSeconds, 0, LIMITS.phase[1]);
     const action = num(a.actionSeconds, 0.05, LIMITS.beat[1], 0.5);
@@ -100,7 +135,7 @@ export function mapBeats(ai: BeatsAI, elements: { id: string; kind: "character" 
     const last = drawn ? Math.max(...a.poses!.map((p) => num(p.at, 0, 60, 0) + num(p.hold, 0, 20, 0))) : 0;
     const dur = clamp(Math.max(antic + action + settle, last), LIMITS.beat[0], LIMITS.beat[1]);
     const poses = drawn ? mapPoses(a.poses!, dur) : undefined;
-    const beat = makeBeat(a.element, poses ? (line ? "talk" : "idle") : a.move, num(a.start, 0, 1e6), {
+    const beat = makeBeat(a.element, rig ? "idle" : poses ? (line ? "talk" : "idle") : a.move, num(a.start, 0, 1e6), {
       text: text.slice(0, 2000),
       label: a.label.slice(0, 80) || "Beat",
       dur,
@@ -122,6 +157,9 @@ export function mapBeats(ai: BeatsAI, elements: { id: string; kind: "character" 
       ...(a.catchBy && kind === "prop" && kinds.has(a.catchBy.element) && a.catchBy.element !== a.element ? { catchBy: { to: a.catchBy.element, ball: a.catchBy.ball } } : {}),
     });
     beat.reading = a.reading.trim().slice(0, 500) || undefined;
+    if (kind === "character" && (a.drawings === 2 || a.drawings === 3 || a.drawings === 4)) beat.on = a.drawings;
+    // Springs do the travel, the timing and the follow-through.
+    if (rig) return [{ ...beat, rig, path: { shape: "none", to: [0, 0, 0], height: 0, bend: 0 }, turn: undefined, arc: undefined, settle: { ...beat.settle, pose: undefined } }];
     // The poses hold the travel and the ending themselves. The world gets most of its say from the start.
     return [poses ? { ...beat, poses, drawnFor: beat.intent, physics: 0.8, path: { shape: "none", to: [0, 0, 0], height: 0, bend: 0 }, turn: undefined, settle: { ...beat.settle, pose: undefined } } : beat];
   });

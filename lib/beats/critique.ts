@@ -42,7 +42,15 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   const all = Object.fromEntries(BALLS.map((x) => [x, Array.from({ length: n + 1 }, (_, i) => ballAt(c, el.id, x, at(i)))])) as Record<Ball, Vec3[]>;
   const notes: MotionNote[] = [];
   const name = (x: Ball) => BALL_LABEL[x].toLowerCase();
-  const authored = !!b.free || !!b.poses || !m.gait;
+  const authored = !b.rig && (!!b.free || !!b.poses || !m.gait);
+
+  const f = c.rigs.get(b.id)?.facts;
+  if (b.rig && f) {
+    // Balance, arcs and lag come out of the springs. What can go wrong is that the action does not do its job.
+    if (b.rig.air && !f.air) notes.push({ t: b.start, text: "The wind-up stores too little energy to leave the ground. Sink deeper." });
+    if (f.short > 0.02) notes.push({ t: b.start, text: `The jump lands ${f.short.toFixed(2)} body heights short of its end pose. Sink deeper in the wind-up or end closer.` });
+    if (f.miss) notes.push({ t: b.start, text: "The hand or foot never meets the object. Put the action pose on it." });
+  }
 
   // Arcs: each swing between two slow moments, seen from the ball it hangs on.
   const swings = (x: Ball, on: Ball) => {
@@ -75,7 +83,7 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   // Feet.
   for (const x of ["footL", "footR"] as const) {
     let run = 0;
-    for (let i = 1; i <= n && !m.gait && !m.airborne && !(b.free && b.path.shape !== "none"); i++) {
+    for (let i = 1; i <= n && !b.rig && !m.gait && !m.airborne && !(b.free && b.path.shape !== "none"); i++) {
       const [p, q] = [all[x][i - 1], all[x][i]];
       const low = Math.min(all.footL[i][1], all.footR[i][1]);
       const slides = q[1] - low < 0.03 * H && q[1] < 0.07 * H + el.pos[1] && Math.hypot(q[0] - p[0], q[2] - p[2]) * (n / dur) > 0.35 * H;
@@ -106,7 +114,7 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   });
   // A foot behind low hips is a kneel: its knee has to be on something.
   once((i) => {
-    if (m.gait || m.airborne) return null;
+    if (b.rig || m.gait || m.airborne) return null;
     const s = bodyAt(c, el.id, at(i));
     if (!s || dist(all.hips[Math.min(n, i + 4)], all.hips[Math.max(0, i - 4)]) > 0.008 * H) return null;
     const l = limbs(s);
@@ -120,7 +128,7 @@ export function critique(c: Compiled, b: Beat, aspect: number): MotionNote[] {
   });
   if ((b.poses?.length ?? 0) > 8) notes.push({ t: b.start, text: `${b.poses!.length} key poses is a lot for one beat. Keep the 3 to 6 that tell it, or split the beat.` });
   for (const o of c.doc.elements) {
-    if (o.kind !== "prop" || o.attach || o.shape !== "box") continue;
+    if (o.kind !== "prop" || o.attach || o.shape !== "box" || b.rig?.touch?.with === o.id) continue;
     once((i) => {
       const p = centreAt(c, o.id, at(i));
       const r = -o.facing * (Math.PI / 180);

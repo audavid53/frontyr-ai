@@ -2,36 +2,42 @@
 // The side panel: what you can add. Script and World are the same sections as in the rest of the app, with a
 // button that brings their contents onto the stage and the timeline.
 import { useState } from "react";
-import { CircleNotch, FilmSlate, FilmScript, MagicWand, MapPin, Person, Plus, UserPlus, X } from "@phosphor-icons/react";
+import { CircleNotch, FilmSlate, FilmScript, MapPin, Person, Plus, UserPlus } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/chip";
 import { Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { arrange, compose } from "@/lib/beats/compose";
-import { actOut, elementFromCharacter, layOutScript, suggestAll } from "@/lib/beats/direct";
+import { elementFromCharacter, layOutScript } from "@/lib/beats/direct";
 import { compile } from "@/lib/beats/engine";
-import { coverBeats, ELEMENT_COLORS, makeBeat, makeElement, makeShot } from "@/lib/beats/make";
-import { MOVES, type Move } from "@/lib/beats/moves";
-import { LIBRARY } from "@/lib/beats/library";
-import { PRINCIPLES, STYLE_NOTES } from "@/lib/beats/skill";
+import { ELEMENT_COLORS, makeElement, makeShot } from "@/lib/beats/make";
+import { OBJECTS, PEOPLE } from "@/lib/beats/cast";
 import { docEnd, type AnimElement } from "@/lib/beats/types";
 import { saveVersion, useProjects } from "@/lib/store";
 import type { Character, Environment, Project } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { ScriptPhase } from "@/components/studio/phases/script-phase";
 import { WorldPhase } from "@/components/studio/phases/world-phase";
-import { writeBeats } from "./generate";
+import { bring } from "./prompt-bar";
 import { Section } from "./fields";
 import { useEditorApi, usePlayer, useView, type PanelId } from "./state";
 
 export function Panel({ id }: { id: PanelId }) {
-  if (id === "script") return <ScriptPanel />;
-  if (id === "world") return <WorldPanel />;
-  if (id === "elements") return <ElementsPanel />;
-  if (id === "beats") return <BeatsPanel />;
-  if (id === "shots") return <ShotsPanel />;
-  return <SkillPanel />;
+  if (id === "story") return <StoryPanel />;
+  if (id === "add") return <ElementsPanel />;
+  return <ShotsPanel />;
+}
+
+/** The script and the world it plays in: two halves of one thing, both optional. */
+function StoryPanel() {
+  const [tab, setTab] = useState<"script" | "world">("script");
+  return (
+    <>
+      <Segmented className="m-3 mb-1 shrink-0" value={tab} onChange={setTab} options={[{ value: "script", label: "Script" }, { value: "world", label: "Characters and places" }]} />
+      {tab === "script" ? <ScriptPanel /> : <WorldPanel />}
+    </>
+  );
 }
 
 /* ───────────── script ───────────── */
@@ -71,12 +77,12 @@ function ScriptPanel() {
     const c = compile(r.doc);
     for (const s of r.doc.shots.slice(doc.shots.length)) s.camera = compose(c, s, 16 / 9);
     edit((d) => Object.assign(d, r.doc));
-    toast(`${r.beats} beats and ${r.doc.shots.length - doc.shots.length} shots added.${r.unread ? ` ${r.unread} action lines had no move the reader knows; describe those in Beats.` : ""}`, "success");
+    toast(`${r.beats} beats and ${r.doc.shots.length - doc.shots.length} shots added.${r.unread ? ` ${r.unread} action lines had no move the reader knows; describe those in the box under the stage.` : ""}`, "success");
   };
   if (!project.script.length)
     return (
       <Section title="Write a script">
-        <p className="mb-2 text-xs leading-snug text-muted-foreground">Optional. You can also go straight to Elements and Beats.</p>
+        <p className="mb-2 text-xs leading-snug text-muted-foreground">Optional. You can also just say what happens in the box under the stage.</p>
         <Textarea aria-label="Your idea" value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={4000} rows={5} placeholder="A courier leaps between rooftops to deliver one hot soup." />
         <Segmented className="mt-2" value={secs} onChange={setSecs} options={["15", "30", "60", "120", "180"].map((s) => ({ value: s, label: `${s}s` }))} />
         <Button variant="primary" className="mt-3 w-full" disabled={busy} onClick={write}>
@@ -139,26 +145,6 @@ function WorldPanel() {
 
 /* ───────────── elements ───────────── */
 
-const PEOPLE: { name: string; make: Partial<AnimElement> }[] = [
-  { name: "Average", make: { build: "average", height: 1.7, color: "#e0a07a", accent: "#3b78c4", hair: "tuft" } },
-  { name: "Slim", make: { build: "slim", height: 1.8, color: "#c98a63", accent: "#8b6cf6", hair: "long" } },
-  { name: "Big", make: { build: "stocky", height: 1.9, color: "#d98a5b", accent: "#e4532f", cloth: "skirt" } },
-  { name: "Child", make: { build: "average", height: 1.1, color: "#efb48e", accent: "#ffb020", hair: "tuft" } },
-  { name: "Hero", make: { build: "stocky", height: 1.85, color: "#5b7fd6", accent: "#d8362f", hair: "none", cloth: "cape" } },
-  { name: "Robot", make: { build: "stocky", height: 1.6, color: "#aab4bd", accent: "#16b8a6", hair: "none", cloth: "none" } },
-];
-const OBJECTS: { name: string; make: Partial<AnimElement> }[] = [
-  { name: "Ball", make: { shape: "sphere", size: [0.3, 0.3, 0.3], color: "#ff7a59" } },
-  { name: "Crate", make: { shape: "box", size: [0.7, 0.7, 0.7], color: "#b98a56" } },
-  { name: "Seat", make: { shape: "box", size: [0.6, 0.42, 0.5], color: "#7a5c43" } },
-  { name: "Table", make: { shape: "box", size: [1.4, 0.75, 0.8], color: "#9c7350" } },
-  { name: "Wall", make: { shape: "box", size: [4, 2.6, 0.15], color: "#d9d4c5" } },
-  { name: "Tree", make: { shape: "tree", size: [0.6, 7, 0.6], color: "#a98f7a" } },
-  { name: "Post", make: { shape: "cylinder", size: [0.2, 2.5, 0.2], color: "#7d8790" } },
-  { name: "Cone", make: { shape: "cone", size: [0.4, 0.6, 0.4], color: "#ff8a1f" } },
-  { name: "Car", make: { shape: "car", size: [1.8, 1.4, 4], color: "#3ba7f5" } },
-];
-
 /** Free ground beside whoever is already there. */
 function spot(els: AnimElement[]): [number, number, number] {
   for (let i = 0; i < 40; i++) {
@@ -172,13 +158,7 @@ function ElementsPanel() {
   const { doc, project, edit, aspect } = useEditorApi();
   const add = (el: AnimElement) => {
     edit((d) => {
-      if (!d.shots.length && el.kind === "character") {
-        // The first character brings a camera with it, so there is a picture from the start.
-        d.elements.push(el);
-        const s = makeShot(d, 0, 6, [el.id], { rule: "centre", size: "wide", follow: 1 });
-        s.camera = compose(compile(d), s, aspect);
-        d.shots.push(s);
-      } else d.elements.push(el);
+      bring(d, [el], aspect);
     });
     useView.getState().set({ sel: { kind: "element", id: el.id } });
   };
@@ -281,92 +261,6 @@ function ObjectIcon({ el }: { el: Partial<AnimElement> }) {
   );
 }
 
-/* ───────────── beats ───────────── */
-
-function BeatsPanel() {
-  const { doc, project, edit, aspect, show } = useEditorApi();
-  const sel = useView((s) => s.sel);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState("");
-  const chars = doc.elements.filter((e) => e.kind === "character");
-  const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
-  const target = doc.elements.find((e) => e.id === (sel?.kind === "element" ? sel.id : beat?.el)) ?? chars[0] ?? doc.elements[0];
-
-  const add = (m: Move) => {
-    if (!target) return toast("Add a character or an object first.", "error");
-    const start = Math.round(usePlayer.getState().t * 24) / 24;
-    const [b] = actOut(doc, [suggestAll(makeBeat(target.id, m.id, start), target)]);
-    if (m.id === "jump" && !b.turn) b.turn = 90;
-    edit((d) => {
-      d.beats.push(b);
-      coverBeats(d);
-    });
-    useView.getState().set({ sel: { kind: "beat", id: b.id } });
-    usePlayer.getState().seek(Math.max(0, start - 0.05));
-    usePlayer.getState().play(true);
-  };
-  const generate = async () => {
-    if (!target) return toast("Add a character first, then say what they do.", "error");
-    if (text.trim().length < 3) return toast("Say what happens first.", "error");
-    setBusy("Generating");
-    try {
-      const start = Math.round(usePlayer.getState().t * 24) / 24;
-      const r = await writeBeats(doc, text, target.id, start, { aspect, env: project.environments.find((e) => e.id === doc.envId), show, step: setBusy });
-      if (!r.beats.length) return toast("No action found in those words. Try a verb such as jumps, sits, runs or waves.", "error");
-      await saveVersion(project.id, "Before generating beats");
-      edit((d) => {
-        d.beats.push(...r.beats);
-        coverBeats(d);
-      });
-      // One new beat is opened and loops; several play through together.
-      useView.getState().set({ sel: r.beats.length === 1 ? { kind: "beat", id: r.beats[0].id } : null });
-      usePlayer.getState().seek(start);
-      usePlayer.getState().play(true);
-      setText("");
-      toast(`${r.beats.length} ${r.beats.length === 1 ? "beat" : "beats"} added.${r.problem ? ` ${r.problem}, so the built-in reader wrote them.` : r.offline ? " The built-in reader wrote them: add an OpenAI key for acting drawn for your scene." : r.found ? ` The check found ${r.found} ${r.found === 1 ? "fault" : "faults"} and ${r.left ? `${r.left} ${r.left === 1 ? "is" : "are"} left. Open a beat to see them.` : "all were corrected."}` : ""}`, "success");
-    } finally {
-      setBusy("");
-    }
-  };
-  const prop = target?.kind === "prop";
-  const groups = (["Speech", "Travel", "Body", "Arms and head", "Objects"] as const).filter((g) => (g === "Objects") === !!prop);
-  return (
-    <>
-      <Section title="Describe it">
-        <Textarea aria-label="Describe the action" value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={2000} placeholder={`${target?.name ?? "The hero"} jumps left and lands in a crouch, then says “That was EASY!”`} className="rounded-xl px-3 py-2 text-[13px]" onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && generate()} />
-        <Button variant="primary" className="mt-2 w-full" disabled={!!busy} onClick={generate}>
-          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Generate beats"}
-        </Button>
-        <p className="mt-2 text-[11px] leading-snug text-muted-foreground">Goes in at the playhead. “Then” follows on, “while” overlaps, and a name moves that character.</p>
-      </Section>
-      {doc.elements.length ? (
-        <Section title="Or pick a move for">
-          <select aria-label="Who moves" value={target?.id ?? ""} onChange={(e) => useView.getState().set({ sel: { kind: "element", id: e.target.value } })} className="mb-3 h-9 w-full rounded-xl border border-border bg-white px-3 text-sm font-semibold">
-            {doc.elements.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </select>
-          {groups.map((g) => (
-            <div key={g} className="mb-3">
-              {prop ? null : <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{g}</p>}
-              <div className="grid grid-cols-2 gap-1.5">
-                {MOVES.filter((m) => m.group === g).map((m) => (
-                  <button key={m.id} onClick={() => add(m)} title={m.words.action} className="flex h-9 items-center justify-between rounded-lg border border-border bg-white pl-3 pr-2 text-left text-[13px] font-semibold hover:border-brand-400 active:scale-[0.98]">
-                    {m.label}
-                    <Plus weight="bold" className="size-3 text-foreground/40" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </Section>
-      ) : null}
-    </>
-  );
-}
-
 /* ───────────── shots ───────────── */
 
 function ShotsPanel() {
@@ -423,55 +317,5 @@ function ShotsPanel() {
         ) : null}
       </div>
     </Section>
-  );
-}
-
-/* ───────────── skill ───────────── */
-
-function SkillPanel() {
-  const { doc, edit } = useEditorApi();
-  return (
-    <>
-      <Section title="Animation style">
-        <div className="space-y-1.5">
-          {STYLE_NOTES.map((s) => (
-            <button key={s.id} aria-pressed={doc.style === s.id} onClick={() => (edit((d) => void (d.style = s.id)), usePlayer.getState().seek(0), usePlayer.getState().play(true))} className={cn("block w-full rounded-xl border-2 px-3 py-2 text-left", doc.style === s.id ? "border-brand-500 bg-brand-50" : "border-border bg-white hover:border-brand-300")}>
-              <span className="block text-[13px] font-bold">{s.label}</span>
-              <span className="block text-xs leading-snug text-muted-foreground">{s.blurb}</span>
-            </button>
-          ))}
-        </div>
-      </Section>
-      <Section title="References">
-        <p className="mb-2 text-xs leading-snug text-muted-foreground">Numbers and lessons from measured motion. The closest ones are shown to the AI so it learns the build, never the moves. Save your own from any beat.</p>
-        <ul className="space-y-2">
-          {[...(doc.references ?? []), ...LIBRARY].map((r) => (
-            <li key={r.id} className="flex items-start gap-2">
-              <details className="min-w-0 flex-1 text-xs leading-snug">
-                <summary className="cursor-pointer font-bold">{r.name}</summary>
-                <p className="mt-0.5 text-foreground/75">
-                  Ready {r.secs.ready.toFixed(2)} s, move {r.secs.move.toFixed(2)} s, rest {r.secs.rest.toFixed(2)} s. {r.lesson}
-                </p>
-              </details>
-              {doc.references?.includes(r) ? (
-                <button aria-label={`Remove ${r.name}`} onClick={() => edit((d) => void (d.references = d.references?.filter((x) => x.id !== r.id)))} className="grid size-6 place-items-center rounded-md hover:bg-black/5">
-                  <X weight="bold" className="size-3" />
-                </button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </Section>
-      <Section title="What every beat follows">
-        <dl className="space-y-3">
-          {PRINCIPLES.map((p) => (
-            <div key={p.title}>
-              <dt className="text-[13px] font-bold">{p.title}</dt>
-              <dd className="text-xs leading-relaxed text-foreground/75">{p.text}</dd>
-            </div>
-          ))}
-        </dl>
-      </Section>
-    </>
   );
 }

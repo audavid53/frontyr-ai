@@ -147,6 +147,7 @@ export function Timeline() {
   };
   const scrub = (e: React.PointerEvent) => {
     usePlayer.getState().play(false);
+    set({ tab: null });
     usePlayer.getState().seek(snapFrame(timeAt(e.clientX)));
     track(e, (t) => usePlayer.getState().seek(snapFrame(t)));
   };
@@ -307,7 +308,8 @@ export function Timeline() {
                 className="relative flex-1"
                 onDoubleClick={(e) => {
                   usePlayer.getState().seek(snapFrame(timeAt(e.clientX)));
-                  set({ sel: { kind: "element", id: el.id }, panel: "beats", mode: "action" });
+                  set({ sel: { kind: "element", id: el.id }, mode: "action" });
+                  document.querySelector<HTMLTextAreaElement>("textarea[aria-label='What happens?']")?.focus();
                 }}
               >
                 {mode === "layout"
@@ -376,7 +378,7 @@ export function Timeline() {
             </div>
           );
         })}
-        {rows.length ? null : <p className="sticky left-0 w-[min(100vw,720px)] p-6 text-sm text-muted-foreground">Nothing on stage yet. Open Elements and add a character, then give it a beat.</p>}
+        {rows.length ? null : <p className="sticky left-0 w-[min(100vw,720px)] p-6 text-sm text-muted-foreground">Nothing on stage yet. Say what happens above, and whoever it needs walks on.</p>}
 
         <div className="pointer-events-none absolute inset-y-0 z-20 overflow-hidden" style={{ left: HEAD, right: 0 }}>
           <div ref={head} className="absolute inset-y-0 left-0 w-px bg-[#e4343a]">
