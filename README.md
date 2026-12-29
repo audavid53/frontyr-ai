@@ -38,7 +38,19 @@ Without `OPENAI_API_KEY` every step still works with plain drafts. `OPENAI_SCENE
 
 ### New version: the animation editor (`project.engine === "beats"`)
 
-The studio home asks **What happens?** A sentence such as "A robot jumps onto a crate, then backflips off it" opens the editor, brings on whoever and whatever it names, and plays. From there, one box under the stage adds what happens next or changes the selected beat ("bigger", "snappier", or a whole new sentence). Story, things to add and shots wait in three buttons at the side; everything finer is folded under **Fine-tune**. Older projects open as before. The sample **Down the palm** recreates a character sliding down a tree in two main beats, checked against ball positions measured from the reference. **The long way home** does the same for a seated character making a point: its head and hand stay within 2% of the body's height of the measured arcs, on average.
+The studio home asks **What is the film about?** and the film goes through five steps, always at the top of the page: **Script → World → Animatic → Motion → Export**. There is no length to choose. A film is a list of scenes and only the open scene is on the timeline, so a long film stays light.
+
+| Step | What happens | Where in code |
+|---|---|---|
+| Script | An idea or a pasted script becomes scenes, and each scene becomes beats: one action, who does it, what is heard, what is said. Without an OpenAI key a built-in reader splits your own words. | `components/film/script-page.tsx`, `lib/film/read.ts`, `write.ts`, `app/api/ai/film/route.ts` |
+| World | Characters and places as 2D pictures first, with a body per character: weight, squash and looseness, used in every scene. | `components/film/world-page.tsx`, `lib/film/film.ts` |
+| Animatic | Lays a scene out from its script: characters placed, shots cut and framed by the camera rules, a sound on every action that makes one. Everybody holds a drawing until motion is made. | `lib/film/layout.ts`, `lib/beats/shot-plan.ts`, `hold.ts` |
+| Motion | Generates the movement of the open scene, beat by beat. | `lib/film/ai.ts`, `components/film/scene-editor.tsx` |
+| Export | Saves a scene or the whole film as a video with sound, or renders its shots with AI video models and keeps several takes to choose from. | `components/film/record.ts`, `export-panel.tsx`, `lib/film/render.ts` |
+
+**Sounds belong to actions.** A clip that is linked to a beat stores its distance from it, so dragging the action drags the sound (`lib/film/sounds.ts`). Until a clip is recorded with ElevenLabs the browser makes a stand-in (`lib/film/foley.ts`). The timeline filters are Characters, Things, Place, Camera and Sound (`components/beats/timeline.tsx`).
+
+Older projects open as before. The sample **Down the palm** recreates a character sliding down a tree in two main beats, checked against ball positions measured from the reference. **The long way home** does the same for a seated character making a point: its head and hand stay within 2% of the body's height of the measured arcs, on average.
 
 | Part | What it does | Where in code |
 |---|---|---|
@@ -53,7 +65,7 @@ The studio home asks **What happens?** A sentence such as "A robot jumps onto a 
 | Physics clean-up | A strength from 0 to 100% per beat: contacts lock, nothing passes through blocks, held poses balance, falls follow gravity. The drawn poses are never overwritten. | `lib/beats/physics.ts` |
 | Reactions, references | Others on the stage offer reactions to accept or dismiss. Numbers measured from a good beat can be saved, and the closest are shown to the AI. | `lib/beats/react.ts`, `library.ts` |
 | Camera moves | Fourteen presets per shot with spacing, distance and reverse. | `lib/beats/camera-moves.ts`, `components/beats/camera-panel.tsx` |
-| Script to shots | Reads the beats of a scene and plans its cuts, framings and camera moves by pace, with a check of the cuts. Not called by the app yet. | `lib/beats/shot-plan.ts`, `lib/beats/camera-skill.ts`, `docs/reference-camera.md` |
+| Script to shots | Reads the beats of a scene and plans its cuts, framings and camera moves by pace, with a check of the cuts. Called when a scene is laid out and by **Cut it again**. | `lib/beats/shot-plan.ts`, `lib/beats/camera-skill.ts`, `docs/reference-camera.md` |
 | Free arcs | A detail tool: one ball can leave the key poses and get a line of its own. `beat.free` holds each ball's own keys at its own times, in body heights from where the character stood; smooth arcs run through them. The AI writes these, **Turn into free arcs** converts any move, and pulling a ball adds a key. | `lib/beats/engine.ts`, `arcs.ts` |
 | Speech | A line gives timed syllables, one strong word per phrase, mouth shapes, head squash and stretch, and gestures. Timing is estimated from the text, not from audio. | `lib/beats/speech.ts` |
 | Faces | Sprites cut from one sheet and curved onto the head ball, chosen per beat or by its intent. To replace the sheet, change `public/beats/faces/base.png` and the boxes in `faces.ts`. | `lib/beats/faces.ts`, `components/beats/face-sprite.tsx` |
@@ -61,8 +73,6 @@ The studio home asks **What happens?** A sentence such as "A robot jumps onto a 
 | Turning around a beat | With a beat selected, drag the stage to turn around it. Deselect to return to the shot camera. Play loops only the selected beat; with none selected it plays everything. | `components/beats/stage-3d.tsx`, `lib/beats/clock.ts` |
 | Layout | A plan from above for each shot, with composition rules that place the camera and cast, and a check of the result. | `lib/beats/compose.ts`, `components/beats/plan-view.tsx` |
 | Words to beats | `/api/ai/beats` with an OpenAI key: the model gets where everything is from the actor's side, a picture of the shot and the beats around it, then draws key poses for acting and wind-up, action and end for physical actions; a built-in reader without one or when the call fails. | `lib/beats/ai.ts`, `skill.ts`, `scene-words.ts`, `components/beats/generate.ts` |
-| Script and World | The same sections, plus **Lay it out on the timeline**. | `components/beats/panels.tsx` |
-| Export | A block-out video and one prompt per shot. | `components/beats/studio.tsx`, `lib/beats/words.ts` |
 
 ### The camera system (`lib/camera.ts`)
 
@@ -147,6 +157,7 @@ The app is stateless serverless with no connection pool (Supabase is reached ove
 ```
 app/                    routes: / (home) · /signin · /studio · /studio/new · /studio/[id] · /api/*
 components/ui/          shadcn-style primitives + pro-sign-in-animation.tsx
+components/film/        the five steps of a film: script, world, scene editor, sound, recorder, export
 components/studio/      rail, workspace, tool dock, media card, undo and versions, the four stages (phases/), timeline/ (tracks, panels, scene) and render/ (lanes, player, recorder)
 components/three/       mannequin (block bodies + action rig), primitives (incl. box car), stage, environment editor
 lib/                    types, migrate, stages, store, history (undo), versions, overlay (2D layer), camera, scene-state, build-timeline, render, timeline-ops, sync

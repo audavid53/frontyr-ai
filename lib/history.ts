@@ -1,6 +1,7 @@
 // Undo and redo for one project (pure; the store keeps one of these per open project, in memory).
 // Snapshots are the store's own immutable project objects, so a step costs a reference, not a copy.
 import { stageIndex, unlockedIndex } from "./stages";
+import type { Film } from "./film/types";
 import { PHASES, type Project } from "./types";
 
 export interface History {
@@ -32,9 +33,30 @@ export function restore(snapshot: Project, current: Project): Project {
     phase: current.phase,
     render: { ...snapshot.render, segments: [...current.render.segments, ...snapshot.render.segments.filter((s) => !kept.has(s.id))] },
   };
+  if (snapshot.film && current.film) p.film = keepPaid(snapshot.film, current.film);
   const open = unlockedIndex(p);
   if (stageIndex(p.phase) > open) p.phase = PHASES[open].id;
   return p;
+}
+
+/** Where you are in the film is not an edit, and what was paid for stays: takes, and recordings of the same words. */
+function keepPaid(old: Film, now: Film): Film {
+  const by = new Map(now.scenes.map((s) => [s.id, s]));
+  return {
+    ...old,
+    step: now.step,
+    scenes: old.scenes.map((s) => {
+      const c = by.get(s.id);
+      if (!c || c === s) return s;
+      const takes = [...(c.takes ?? []), ...(s.takes ?? []).filter((t) => !c.takes?.some((x) => x.id === t.id))];
+      const made = new Map((c.anim.audio ?? []).filter((a) => a.url).map((a) => [a.id, a]));
+      const audio = s.anim.audio?.map((a) => {
+        const m = !a.url ? made.get(a.id) : undefined;
+        return m && m.text === a.text && m.voice === a.voice ? { ...a, url: m.url } : a;
+      });
+      return { ...s, picked: c.picked, ...(takes.length ? { takes } : {}), anim: audio ? { ...s.anim, audio } : s.anim };
+    }),
+  };
 }
 
 export function undo(h: History, current: Project): { history: History; project: Project } | null {

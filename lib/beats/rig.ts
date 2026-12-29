@@ -40,6 +40,8 @@ export interface RigSetting {
   feel?: Partial<Record<RigBall, Vec3>>;
   /** How a feeling changes the pace of the wind-up. */
   tempo?: number;
+  /** How late the loose parts arrive: 0 together, 1 as usual, 2 floppy. */
+  loose?: number;
   touch?: RigThing;
   /** What it lands on. */
   under?: RigThing;
@@ -151,7 +153,7 @@ export function moveFor(r: RigMove, b: Pick<Beat, "weight">, start: Record<RigBa
     rig: "body",
     m: { hips: 25 * mass, chest: 20 * mass, head: 5 * mass, hand: 3.5 * mass, foot: 6 * mass },
     k: { leg: POWER.leg * power, torso: POWER.torso * power, neck: POWER.neck, arm: POWER.arm },
-    carry: 0, damp: taste.damp, loft: 1, lag: 1, slow: set.tempo ?? 1, soft: 1, refMass: 69, grounded: !r.air,
+    carry: 0, damp: taste.damp, loft: 1, lag: set.loose ?? 1, slow: set.tempo ?? 1, soft: 1, refMass: 69, grounded: !r.air,
     box: { on: false, x: 0, z: 0, w: 1, d: 1, h: 0.4, m: 40 },
     A, B: { ...poseToRig(put(r.windup)), step: true, turned: true }, X: r.air ? null : poseToRig(r.action ?? r.end), C,
     R: null,

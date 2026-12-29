@@ -2,6 +2,7 @@
 // row (jsonb) and synced cheaply. Every stage reads from and writes to this shape.
 import { z } from "zod";
 import type { AnimDoc } from "./beats/types";
+import type { Film } from "./film/types";
 
 export const VIDEO_TYPES = [
   { id: "story", label: "Story", blurb: "Characters, scenes, a beginning-middle-end.", available: true },
@@ -364,6 +365,8 @@ export interface Character {
   refUrl?: string;
   blockout: Blockout;
   model?: Model3D;
+  /** Animation: weight 0…1, squash and stretch 0…2, looseness 0…2 (lib/beats/types.ts AnimElement). */
+  body?: { mass?: number; squash?: number; loose?: number };
 }
 
 /* ───────────────────────── Environments ───────────────────────── */
@@ -764,6 +767,8 @@ export interface Project {
   engine?: "scenes" | "beats";
   /** "beats": the animation editor's document (lib/beats/types.ts). */
   anim?: AnimDoc;
+  /** "beats": the film, scene by scene (lib/film/types.ts). It took the place of `anim`, which only older copies still carry. */
+  film?: Film;
   /** Educational projects: what the viewer should be able to do afterwards. */
   goal?: string;
   /** The director's breakdown, in film order. */

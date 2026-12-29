@@ -4,16 +4,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3, DataTexture } from "three";
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3, DataTexture, BackSide, Mesh, MirroredRepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
 import { PrimitiveMesh } from "@/components/three/primitive";
 import { shotCamera } from "@/lib/beats/compose";
 import { ballAt, bodyAt, centreAt, compile, freeFrom, limbs, originOf, phases, poseTimes, propAt, rotY, setFree } from "@/lib/beats/engine";
+import { heldTime } from "@/lib/beats/hold";
 import { drawnAt, heldShot } from "@/lib/beats/make";
 import { tick } from "@/lib/beats/clock";
 import { hasReference, measuredAt } from "@/lib/beats/references";
-import { BALL_COLOR, docEnd, type AnimElement, type Ball } from "@/lib/beats/types";
+import { BALL_COLOR, docEnd, onStage, type AnimDoc, type AnimElement, type Ball } from "@/lib/beats/types";
 import { moveOf } from "@/lib/beats/moves";
 import type { Vec3 } from "@/lib/types";
+import { mainPicture } from "@/lib/world";
 import { canPose, LAYER_HANDLES, POSE_LAYERS, POSE_LAYER_LABEL, posesFrom, pullHandle, setPoses, toBeat, type Handle, type PoseLayer } from "@/lib/beats/pose-tools";
 import { cn } from "@/lib/utils";
 import { BallBody } from "./ball-body";
@@ -99,7 +101,7 @@ function ShotCamera() {
     }
     last.current = null;
     const shot = heldShot(doc, t);
-    const cam = shot ? shotCamera(compiled, shot, t) : { pos: [0, 1.6, 7] as Vec3, target: [0, 0.95, 0] as Vec3, fov: 30 };
+    const cam = shot ? shotCamera(compiled, shot, t, stopped(doc)) : { pos: [0, 1.6, 7] as Vec3, target: [0, 0.95, 0] as Vec3, fov: 30 };
     camera.position.set(...cam.pos);
     camera.up.set(0, 1, 0);
     camera.lookAt(...cam.target);
@@ -190,7 +192,7 @@ function Prop({ el, selected, onSelect, onDown }: { el: AnimElement; selected: b
   useFrame(() => {
     const g = ref.current;
     if (!g) return;
-    const s = propAt(compiled, el.id, drawnAt(doc, usePlayer.getState().t));
+    const s = propAt(compiled, el.id, drawnAt(doc, usePlayer.getState().t, el.id));
     g.position.set(...s.p);
     g.rotation.set(0, el.facing * DEG, -s.spin);
     const w = 1 / Math.sqrt(s.squash);
@@ -533,6 +535,7 @@ function World() {
             <circleGeometry args={[70, 48]} />
             <meshStandardMaterial color={env?.floorColor ?? doc.floor} roughness={1} />
           </mesh>
+          {env && mainPicture(env) ? <Backdrop url={mainPicture(env)!} /> : null}
           {view.camera === "free" ? <gridHelper args={[40, 40, "#7ea04c", "#a9bf83"]} position={[0, 0.004, 0]} /> : null}
           {env?.objects.map((o) => (
             <PrimitiveMesh key={o.id} shape={o.shape} color={o.color} position={o.position} rotation={[o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG]} scale={o.shape === "plane" ? [o.scale[0], o.scale[1], 1] : o.scale} />
@@ -542,7 +545,7 @@ function World() {
       {doc.elements.map((el) => {
         const selected = view.sel?.kind === "element" && view.sel.id === el.id;
         const onSelect = () => useView.getState().set({ sel: { kind: "element", id: el.id }, ball: null });
-        if (el.kind === "character") return <BallBody key={el.id} el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} />;
+        if (el.kind === "character") return <Entrance key={el.id} el={el} always={selected}><BallBody el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} /></Entrance>;
         return dots && !el.attach ? null : <Prop key={el.id} el={el} selected={selected} onSelect={onSelect} onDown={onBase(el)} />;
       })}
       <RigHandles drag={drag} />
@@ -556,6 +559,55 @@ function World() {
   );
 }
 
+/** Whoever comes in later is not there yet, unless they are being worked on. */
+function Entrance({ el, always, children }: { el: AnimElement; always: boolean; children: React.ReactNode }) {
+  const ref = useRef<Group>(null);
+  const { doc } = useEditorApi();
+  useFrame(() => {
+    if (ref.current) ref.current.visible = always || onStage(doc, el, usePlayer.getState().t);
+  });
+  return <group ref={ref}>{children}</group>;
+}
+
+/** The picture of the place, far behind the stage all the way round, so any shot has it at its back. */
+function Backdrop({ url }: { url: string }) {
+  const ref = useRef<Mesh>(null);
+  const [map, setMap] = useState<Texture | null>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    let gone = false;
+    let made: Texture | undefined;
+    new TextureLoader().load(url, (t) => {
+      if (gone) return t.dispose();
+      made = t;
+      t.colorSpace = SRGBColorSpace;
+      // Four times round, every other one mirrored, so the edges always meet.
+      t.wrapS = MirroredRepeatWrapping;
+      t.repeat.set(4, 1);
+      setMap(t);
+      invalidate();
+    }, undefined, () => {});
+    return () => {
+      gone = true;
+      made?.dispose();
+      setMap(null);
+    };
+  }, [url, invalidate]);
+  useFrame(({ camera }) => ref.current?.position.set(camera.position.x, height * 0.28, camera.position.z));
+  const img = map?.image as { width: number; height: number } | undefined;
+  const R = 62;
+  const height = img?.width ? ((Math.PI / 2) * R * img.height) / img.width : 1;
+  return map ? (
+    <mesh ref={ref} raycast={() => null}>
+      <cylinderGeometry args={[R, R, height, 64, 1, true]} />
+      <meshBasicMaterial map={map} side={BackSide} fog={false} toneMapped={false} depthWrite={false} />
+    </mesh>
+  ) : null;
+}
+
+/** For the camera: where held drawings stand. Nothing when everything moves, so it can ride along a little late. */
+const stopped = (doc: AnimDoc) => (doc.hold || doc.beats.some((b) => b.held) ? (id: string, t: number) => heldTime(doc, t, id) : undefined);
+
 /** Keeps the light on whoever the shot is about, so shadows stay sharp far from the middle of the world. */
 function SunFollows() {
   const { compiled, doc } = useEditorApi();
@@ -563,7 +615,7 @@ function SunFollows() {
   useFrame(() => {
     const t = usePlayer.getState().t;
     const id = heldShot(doc, t)?.on[0] ?? doc.elements.find((e) => e.kind === "character")?.id;
-    const b = id ? bodyAt(compiled, id, t) : null;
+    const b = id ? bodyAt(compiled, id, heldTime(doc, t, id)) : null;
     if (!b) return;
     scene.traverse((o) => {
       const l = o as import("three").DirectionalLight;
@@ -576,7 +628,7 @@ function SunFollows() {
   return null;
 }
 
-export function Stage3D({ className }: { className?: string }) {
+export function Stage3D({ className, children }: { className?: string; children?: React.ReactNode }) {
   const { aspect } = useEditorApi();
   const free = useView((s) => s.camera === "free");
   const orbit = useView((s) => s.orbit);
@@ -598,7 +650,7 @@ export function Stage3D({ className }: { className?: string }) {
   return (
     <div className={cn("flex-col", className)}>
       <div ref={box} className="flex min-h-0 min-w-0 flex-1">
-      <div data-stage className="relative m-auto overflow-hidden rounded-[10px] bg-black shadow-card" style={{ width: size[0], height: size[1] }}>
+      <div data-stage className="relative m-auto overflow-hidden rounded-[18px] bg-black shadow-card" style={{ width: size[0], height: size[1] }}>
         {size[0] ? (
           <Canvas shadows="percentage" frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 2.2, 8], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} onPointerMissed={() => useView.getState().set({ sel: null, ball: null })}>
             <Clock />
@@ -606,6 +658,7 @@ export function Stage3D({ className }: { className?: string }) {
             <World />
           </Canvas>
         ) : null}
+        {children}
         <PoseBar />
         {orbit ? (
           <button onClick={() => useView.getState().set({ orbit: false })} className="absolute left-3 top-3 rounded-lg bg-white/95 px-3 py-1.5 text-xs font-bold text-foreground shadow-card hover:bg-white">

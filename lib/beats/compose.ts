@@ -66,12 +66,15 @@ function frameAt(cam: CameraSetup, aspect: number, p: Vec3, x: number, y: number
 
 const heightOf = (e: AnimElement) => (e.kind === "character" ? e.height : e.size[1]);
 
+/** The moment an element is drawn at, when it is not the moment on the clock: held drawings in the animatic (hold.ts). */
+export type Drawn = (id: string, t: number) => number;
+
 /** Who a camera move works around, a little late, as an operator would have it. */
-function subjectAt(c: Compiled, shot: Shot, t: number): Subject | null {
+function subjectAt(c: Compiled, shot: Shot, t: number, drawn?: Drawn): Subject | null {
   const id = shot.on[0] ?? c.doc.elements.find((e) => e.kind === "character")?.id;
   const el = c.doc.elements.find((e) => e.id === id);
   if (!el) return null;
-  const late = Math.max(shot.start, t - 0.1);
+  const late = drawn ? drawn(el.id, t) : Math.max(shot.start, t - 0.1);
   const [b, a] = [bodyAt(c, el.id, late), bodyAt(c, el.id, shot.start)];
   // Eyes and arms are part of the body: those two ride with it, not behind it.
   const now = shot.move!.id === "pov" ? bodyAt(c, el.id, t) : b;
@@ -81,17 +84,18 @@ function subjectAt(c: Compiled, shot: Shot, t: number): Subject | null {
 }
 
 /** The camera at a moment of its shot, with its move and its ride along with the subject. */
-export function shotCamera(c: Compiled, shot: Shot, t: number): CameraSetup {
+export function shotCamera(c: Compiled, shot: Shot, t: number, drawn?: Drawn): CameraSetup {
   const u = clamp((t - shot.start) / Math.max(0.05, shot.dur), 0, 1);
   const s = spacingAt(shot.spacing ?? "ease-in-out", u);
   if (shot.move) {
-    const on = subjectAt(c, shot, clamp(t, shot.start, shot.start + shot.dur));
+    const on = subjectAt(c, shot, clamp(t, shot.start, shot.start + shot.dur), drawn);
     if (on) return moveCamera(shot.camera, shot.move, s, u * shot.dur, on);
   }
   const cam = shot.cameraEnd ? mixCam(shot.camera, shot.cameraEnd, s) : shot.camera;
   if (!shot.follow || !shot.on[0] || !c.tracks.has(shot.on[0])) return cam;
   // It follows a little late, which reads as an operator and not as a rig bolted to the subject.
-  const now = centreAt(c, shot.on[0], Math.max(shot.start, Math.min(t, shot.start + shot.dur) - 0.12));
+  const until = Math.min(t, shot.start + shot.dur);
+  const now = centreAt(c, shot.on[0], drawn ? drawn(shot.on[0], until) : Math.max(shot.start, until - 0.12));
   const d = sub(now, centreAt(c, shot.on[0], shot.start));
   const k: Vec3 = [d[0] * shot.follow, d[1] * shot.follow * 0.35, d[2] * shot.follow];
   return { ...cam, pos: add(cam.pos, k), target: add(cam.target, k) };
@@ -165,8 +169,10 @@ export function compose(c: Compiled, shot: Shot, aspect: number): CameraSetup {
   const right: Vec3 = [Math.cos(az), 0, -Math.sin(az)];
   const span = Math.max(...seen.map((p) => dot(p, right))) - Math.min(...seen.map((p) => dot(p, right)));
   const rise = Math.max(...seen.map((p) => p[1])) - Math.min(...seen.map((p) => p[1]));
+  // Up and down again within the shot: the arms go up too.
+  const leap = Math.max(feet[0][1], feet.at(-1)![1]) - floor < 0.15 * H;
   // Only a path needs room around it. Somebody who stays put is framed as tight as the size says.
-  const frame = Math.max(size.frame * H * (shot.rule === "small" ? 1.7 : 1), span > 0.15 ? (span + 0.7 * H) / (aspect * 0.62) : 0, rise > 0.1 ? rise + 1.2 * H : 0);
+  const frame = Math.max(size.frame * H * (shot.rule === "small" ? 1.7 : 1), span > 0.15 ? (span + 0.7 * H) / (aspect * 0.62) : 0, rise > 0.1 ? rise + (leap ? 1.65 : 1.2) * H : 0);
   const focus = add(mid, [0, size.middle * H, 0]);
   const cam = orbit(focus, az, pitch, frame, fov);
   const travel = dot(sub(feet.at(-1)!, feet[0]), right);

@@ -7,14 +7,15 @@ import { ArrowRight } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { saveIdea } from "@/lib/idea-draft";
-import { STAGE_ICON } from "@/components/studio/stage-icons";
-import { PHASES, type PhaseId } from "@/lib/types";
+import { Round, STEP_LOOK } from "@/components/film/look";
+import { STEPS, type Step } from "@/lib/film/types";
 
-const STAGE_TEXT: Record<PhaseId, string> = {
-  story: "Your idea becomes scenes, action and dialogue you can edit.",
-  world: "Characters, places and one style, in words and pictures.",
-  direct: "Watch a 3D animatic and change any shot before you pay for video.",
-  video: "Generate the video from the animatic, with exact titles drawn on top.",
+const STEP_TEXT: Record<Step, string> = {
+  script: "Your idea becomes scenes and beats: what is seen, what is said and what is heard.",
+  world: "Characters and places, first in 2D. Set how heavy and how rubbery each body is.",
+  animatic: "Every scene laid out for you: placed, framed, cut and voiced as still drawings.",
+  motion: "Go in scene by scene and make the drawings move.",
+  export: "Save the film, or have the shots rendered by different AI video models.",
 };
 
 export function HomeScreen() {
@@ -24,7 +25,7 @@ export function HomeScreen() {
   const start = (e: React.FormEvent) => {
     e.preventDefault();
     saveIdea(idea.trim());
-    router.push("/studio/new");
+    router.push("/studio");
   };
 
   return (
@@ -46,7 +47,7 @@ export function HomeScreen() {
               onChange={(e) => setIdea(e.target.value)}
               rows={4}
               maxLength={4000}
-              placeholder="Describe your video in a sentence or two"
+              placeholder="Describe your film in a sentence, or paste the whole story"
               className="block w-full resize-none rounded-[16px] px-3 py-2 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
             />
             <Button type="submit" variant="dark" size="lg" className="w-full rounded-[18px]">
@@ -55,20 +56,17 @@ export function HomeScreen() {
           </form>
         </section>
 
-        <h2 className="mt-9 text-xl font-extrabold tracking-tight">From idea to video in four stages</h2>
+        <h2 className="mt-9 text-xl font-extrabold tracking-tight">From idea to film in five steps</h2>
         <ol className="mt-2 divide-y divide-border">
-          {PHASES.map((p) => {
-            const Icon = STAGE_ICON[p.id];
-            return (
-              <li key={p.id} className="flex gap-4 py-4">
-                <Icon weight="fill" className="mt-0.5 size-6 shrink-0 text-brand-600" />
-                <div>
-                  <h3 className="font-extrabold leading-tight">{p.label}</h3>
-                  <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{STAGE_TEXT[p.id]}</p>
-                </div>
-              </li>
-            );
-          })}
+          {STEPS.map((step) => (
+            <li key={step} className="flex gap-4 py-4">
+              <Round icon={STEP_LOOK[step].icon} color={STEP_LOOK[step].color} className="size-10" />
+              <div>
+                <h3 className="font-extrabold leading-tight">{STEP_LOOK[step].label}</h3>
+                <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{STEP_TEXT[step]}</p>
+              </div>
+            </li>
+          ))}
         </ol>
       </main>
     </div>

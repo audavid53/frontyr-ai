@@ -19,11 +19,35 @@ export async function requireUser(): Promise<SessionUser> {
 
 const MAX_BODY = 6 * 1024 * 1024; // 6 MB (images for vision checks are downscaled client-side)
 
+/** Long films are sent zipped (lib/sync.ts). Counted while it unpacks, so a small body cannot fill the memory. */
+const MAX_UNZIPPED = 48 * 1024 * 1024;
+async function unzip(req: Request): Promise<string> {
+  if (!req.body) return "";
+  const reader = req.body.pipeThrough(new DecompressionStream("gzip") as unknown as ReadableWritablePair<Uint8Array, Uint8Array>).getReader();
+  const words = new TextDecoder();
+  let out = "";
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return out + words.decode();
+      size += value.byteLength;
+      if (size > MAX_UNZIPPED) {
+        void reader.cancel().catch(() => {});
+        throw new HttpError(413, "Request too large.");
+      }
+      out += words.decode(value, { stream: true });
+    }
+  } catch (e) {
+    throw e instanceof HttpError ? e : new HttpError(400, "The request could not be unpacked.");
+  }
+}
+
 export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > MAX_BODY) throw new HttpError(413, "Request too large.");
-  const text = await req.text();
-  if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
+  const text = req.headers.get("x-body") === "gzip" ? await unzip(req) : await req.text();
+  if (text.length > (req.headers.get("x-body") === "gzip" ? MAX_UNZIPPED : MAX_BODY)) throw new HttpError(413, "Request too large.");
   let data: unknown;
   try {
     data = JSON.parse(text);

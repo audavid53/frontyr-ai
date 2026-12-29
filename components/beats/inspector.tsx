@@ -12,7 +12,8 @@ import { freeFrom, phases, setFree, spacingAt } from "@/lib/beats/engine";
 import { EYES, MOUTHS, type EyesId, type MouthId } from "@/lib/beats/faces";
 import { MOVES, moveOf } from "@/lib/beats/moves";
 import { END_POSES } from "@/lib/beats/poses";
-import { AIMS, BALL_COLOR, BALL_LABEL, BALLS, COMPOSITIONS, FLIPS, INTENTS, PATH_LABEL, PATHS, SIZES, TOUCHES, type Aim, type AnimElement, type Ball, type Beat, type Composition, type Flip, type Layer, type RigTouch, type Shot } from "@/lib/beats/types";
+import { BeatSounds, BodySliders, PlaceFields, SoundFields } from "@/components/film/sound-fields";
+import { AIMS, AUDIO_LABEL, BALL_COLOR, BALL_LABEL, BALLS, COMPOSITIONS, FLIPS, INTENTS, PATH_LABEL, PATHS, SIZES, TOUCHES, type Aim, type AnimElement, type Ball, type Beat, type Composition, type Flip, type Layer, type RigTouch, type Shot } from "@/lib/beats/types";
 import { cn, uid } from "@/lib/utils";
 import { FineTune, Num, Pick, Section, Slide, Words } from "./fields";
 import { Sprite } from "./face-sprite";
@@ -36,17 +37,19 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
   const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
   const el = sel?.kind === "element" ? doc.elements.find((e) => e.id === sel.id) : undefined;
   const shot = sel?.kind === "shot" ? doc.shots.find((s) => s.id === sel.id) : undefined;
-  if (!beat && !el && !shot) return null;
+  const clip = sel?.kind === "audio" ? doc.audio?.find((a) => a.id === sel.id) : undefined;
+  const place = sel?.kind === "place";
+  if (!beat && !el && !shot && !clip && !place) return null;
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="min-w-0 flex-1 truncate text-sm font-bold">{beat?.label ?? el?.name ?? shot?.name}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-bold">{beat?.label ?? el?.name ?? shot?.name ?? (clip ? AUDIO_LABEL[clip.kind] : "Place")}</span>
         <button aria-label="Close" onClick={onClose ?? (() => useView.getState().set({ sel: null, ball: null }))} className="grid size-8 place-items-center rounded-lg hover:bg-black/5">
           <X weight="bold" className="size-4" />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {beat ? <BeatFields key={beat.id} beat={beat} /> : el ? <ElementFields key={el.id} el={el} /> : shot ? <ShotFields key={shot.id} shot={shot} /> : null}
+        {beat ? <BeatFields key={beat.id} beat={beat} /> : el ? <ElementFields key={el.id} el={el} /> : shot ? <ShotFields key={shot.id} shot={shot} /> : clip ? <SoundFields key={clip.id} clip={clip} /> : <PlaceFields />}
       </div>
     </div>
   );
@@ -224,6 +227,7 @@ function BeatFields({ beat: b }: { beat: Beat }) {
       </div>
 
       {b.poses && layer ? <PosePanel beat={b} actions={tools("pose")} /> : null}
+      <BeatSounds beatId={b.id} />
       <FineTune>
       {b.rig ? <RigFields beat={b} change={change} settle={settle} slide={slide} pickMove={pickMove} tools={tools} /> : null}
       {b.rig ? null : b.poses ? layer ? null : <PosePanel beat={b} actions={tools("pose")} /> : (
@@ -236,7 +240,7 @@ function BeatFields({ beat: b }: { beat: Beat }) {
             {b.free ? null : <Pick label="Ends" value={b.settle.pose ?? ""} options={[{ value: "", label: "As the move ends" }, ...END_POSES.map((x) => ({ value: x.id as string, label: x.label }))]} onChange={(v) => change((x) => void (x.settle.pose = v || undefined))} />}
             <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Key poses">
               {(b.free ? [] : (compiled.keys.get(b.id) ?? [])).map((k, i) => (
-                <button key={k.name} onClick={() => (usePlayer.getState().play(false), usePlayer.getState().seek(b.start + k.t))} className={cn("h-7 min-w-7 rounded-lg px-1.5 font-mono text-[11px] font-semibold", b.edits?.[k.name] ? "bg-[#ffe66b] text-[#4d3f00]" : "bg-muted hover:bg-brand-100")} title={`Key pose ${i + 1}, ${k.phase === "antic" ? "wind-up" : k.phase}`}>
+                <button key={k.name} onClick={() => (usePlayer.getState().play(false), usePlayer.getState().seek(b.start + k.t))} className={cn("h-7 min-w-7 rounded-lg px-1.5 text-[11px] font-semibold", b.edits?.[k.name] ? "bg-[#ffe66b] text-[#4d3f00]" : "bg-muted hover:bg-brand-100")} title={`Key pose ${i + 1}, ${k.phase === "antic" ? "wind-up" : k.phase}`}>
                   {i + 1}
                 </button>
               ))}
@@ -567,6 +571,11 @@ export function removeShot(edit: Edit, id: string) {
   useView.getState().set({ sel: null });
 }
 
+export function removeSound(edit: Edit, id: string) {
+  edit((d) => void (d.audio = d.audio?.filter((a) => a.id !== id)));
+  useView.getState().set({ sel: null });
+}
+
 /* ───────────── element ───────────── */
 
 function ElementFields({ el }: { el: AnimElement }) {
@@ -614,6 +623,12 @@ function ElementFields({ el }: { el: AnimElement }) {
           </div>
         )}
       </Section>
+      {person ? (
+        <Section title="Body">
+          <BodySliders el={el} />
+          <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">{el.refId ? "Used in every scene this character is in. " : ""}Heavy bodies wind up longer and land deeper. Squash sets how far the body gives and stretches.</p>
+        </Section>
+      ) : null}
       <FineTune title="Where it starts">
       <Section title="Pose and place">
         {person ? <Pick label="Pose" value={el.pose ?? "stand"} options={END_POSES.map((x) => ({ value: x.id as string, label: x.label }))} onChange={(v) => change((x) => void (x.pose = v))} /> : null}
@@ -671,6 +686,7 @@ function ShotFields({ shot: s }: { shot: Shot }) {
   return (
     <>
       <Section title="Shot">
+        {s.why ? <p className="mb-2 rounded-2xl bg-[#fff3dc] px-3 py-2 text-xs leading-snug text-[#5c3a00]">{s.why}</p> : null}
         <input aria-label="Shot name" defaultValue={s.name} maxLength={60} onBlur={(e) => e.target.value.trim() && e.target.value !== s.name && change((x) => void (x.name = e.target.value.trim()), false)} className="h-9 w-full rounded-xl border border-border px-3 text-sm font-semibold outline-none focus:border-brand-400" />
         <div className="mt-2">
           <Pick label="About" value={s.on[0] ?? ""} options={[{ value: "", label: "Nobody yet" }, ...names]} onChange={(v) => change((x) => void (x.on = v ? [v, ...x.on.slice(1).filter((y) => y !== v)] : []))} />

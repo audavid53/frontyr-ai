@@ -1,6 +1,7 @@
 // Making elements, beats and shots with sensible values already in them.
 import { uid } from "@/lib/utils";
 import type { Vec3 } from "@/lib/types";
+import { heldTime } from "./hold";
 import { moveOf } from "./moves";
 import { docEnd, STYLES, type AnimDoc, type AnimElement, type Beat, type Shot } from "./types";
 
@@ -45,7 +46,11 @@ export const shotAt = (doc: Pick<AnimDoc, "shots">, t: number): Shot | undefined
 /** The shot playing now, or the nearest one before (its framing holds until the next). */
 export const heldShot = (doc: Pick<AnimDoc, "shots">, t: number): Shot | undefined => shotAt(doc, t) ?? [...doc.shots].filter((s) => s.start <= t).sort((a, b) => a.start - b.start).at(-1) ?? doc.shots[0];
 /** The moment the drawing on screen belongs to. On twos, a pose holds until the next drawing; a cut always starts a new one. */
-export function drawnAt(doc: Pick<AnimDoc, "shots" | "style"> & Partial<Pick<AnimDoc, "beats">>, t: number, el?: string): number {
+export function drawnAt(doc: Pick<AnimDoc, "shots" | "style"> & Partial<Pick<AnimDoc, "beats" | "elements" | "hold">>, t: number, el?: string): number {
+  if (el && doc.beats) {
+    const held = heldTime({ ...doc, beats: doc.beats }, t, el);
+    if (held !== t) return held;
+  }
   const own = el ? doc.beats?.find((b) => b.on && b.el === el && t >= b.start && t < b.start + b.dur)?.on : undefined;
   const steps = own ? 24 / own : STYLES[doc.style].steps;
   if (!steps) return t;

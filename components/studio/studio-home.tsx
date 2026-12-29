@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
 import { toast } from "@/components/ui/toast";
 import { useProjects } from "@/lib/store";
+import { clearIdea, readIdea } from "@/lib/idea-draft";
 import { useMe } from "@/lib/use-me";
 import { PaymentReturn } from "./top-up";
 import { isSample, refreshedSample, SAMPLES } from "@/lib/sample-registry";
@@ -20,6 +21,7 @@ import { blankAnimation } from "@/lib/beats/project";
 import { PHASES } from "@/lib/types";
 import { api } from "@/lib/api";
 import { useView } from "@/components/beats/state";
+import { STEP_LOOK } from "@/components/film/look";
 import { pullRemoteProjects } from "@/lib/sync";
 
 const TILES: Record<string, { background: string; icon: React.ReactNode }> = {
@@ -30,11 +32,16 @@ const TILES: Record<string, { background: string; icon: React.ReactNode }> = {
   "sample-lab-short": { background: "linear-gradient(160deg,#b4e05a,#4e9a1a)", icon: <Flask weight="fill" /> },
 };
 
-const TRY = ["A knight kicks the ball", "She creeps up, then leaps back", "A robot pushes a heavy crate", "A boy trips and falls"];
+const TRY = ["Two robots argue over the last battery", "A knight finds the dragon asleep, and tiptoes past it", "A girl races the rain home with her kite"];
 
 export function StudioHome() {
   const router = useRouter();
   const [text, setText] = useState("");
+  // What was typed on the front page is still there after signing in.
+  useEffect(() => {
+    const id = setTimeout(() => setText((now) => now || readIdea()), 0);
+    return () => clearTimeout(id);
+  }, []);
   const me = useMe();
   const { projects, hydrated, put, remove } = useProjects();
   const list = useMemo(() => Object.values(projects).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [projects]);
@@ -50,13 +57,15 @@ export function StudioHome() {
     router.push(`/studio/${id}`);
   };
 
-  /** Straight into the editor. Words come along and are generated there. */
-  const start = (words = "") => {
+  /** Into the editor. A story becomes a script first; one moment goes straight to the stage. */
+  const start = (words: string, how: "script" | "motion") => {
     const p = blankAnimation();
-    const line = words.trim().split(/[.!?\n]/)[0];
+    p.film!.step = how;
+    const line = (words.trim().split("\n").find((l) => l.trim() && !/^\s*(?:INT|EXT|I\/E)[.\s/]/i.test(l)) ?? "").trim().split(/[.!?]/)[0];
     if (line) Object.assign(p, { idea: words.trim(), title: (line[0].toUpperCase() + line.slice(1)).slice(0, 48) });
     put(p);
-    useView.getState().set({ ask: words.trim() || null });
+    useView.getState().set(how === "script" ? { write: words.trim() || null, ask: null } : { ask: words.trim() || null, write: null });
+    clearIdea();
     router.push(`/studio/${p.id}`);
   };
 
@@ -83,18 +92,18 @@ export function StudioHome() {
         </div>
       </header>
 
-      <h1 className="mt-[8vh] text-[32px] font-extrabold leading-tight tracking-tight">What happens?</h1>
+      <h1 className="mt-[8vh] text-[32px] font-extrabold leading-tight tracking-tight">What is the film about?</h1>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (hydrated) start(text);
+          if (hydrated) start(text, "script");
         }}
-        className="mt-4 rounded-[22px] border-2 border-border bg-white p-3 focus-within:border-brand-500"
+        className="mt-4 rounded-[28px] border-2 border-border bg-white p-3.5 focus-within:border-brand-500"
       >
         <textarea
-          aria-label="What happens?"
-          rows={2}
-          maxLength={2000}
+          aria-label="What is the film about?"
+          rows={3}
+          maxLength={60_000}
           autoFocus
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -103,12 +112,15 @@ export function StudioHome() {
             e.preventDefault();
             e.currentTarget.form?.requestSubmit();
           }}
-          placeholder="A robot jumps onto a crate, then backflips off it"
-          className="w-full resize-none bg-transparent px-1 text-lg leading-snug outline-none placeholder:text-muted-foreground"
+          placeholder="A courier races over rooftops with one hot soup. A pigeon wants it."
+          className="field-sizing-content max-h-[40dvh] w-full resize-none bg-transparent px-1 text-lg leading-snug outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" disabled={!hydrated}>
-            <MagicWand weight="fill" /> {text.trim() ? "Animate it" : "Start empty"}
+        <div className="mt-1 flex flex-wrap justify-end gap-2">
+          <Button className="rounded-full" disabled={!hydrated} onClick={() => start(text, "motion")}>
+            <PersonSimpleRun weight="fill" className="text-[#ff7a59]" /> {text.trim() ? "Animate it as one moment" : "Start on an empty stage"}
+          </Button>
+          <Button type="submit" variant="primary" className="rounded-full" disabled={!hydrated}>
+            <MagicWand weight="fill" /> Write the script
           </Button>
         </div>
       </form>
@@ -121,7 +133,7 @@ export function StudioHome() {
           ))}
         </div>
       )}
-      {me && !me.features.ai ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">No OpenAI key is set, so the built-in reader understands plain actions only. Add <code>OPENAI_API_KEY</code> for acting drawn for your scene.</p> : null}
+      {me && !me.features.ai ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">No OpenAI key is set, so the app splits your own words into scenes and beats and understands plain actions only. Add <code>OPENAI_API_KEY</code> for scripts from an idea and acting drawn for your scene.</p> : null}
 
       {!hydrated || list.some((p) => !isSample(p.id)) ? (
         <>
@@ -141,9 +153,9 @@ export function StudioHome() {
                     <span className="min-w-0">
                       <span className="block truncate text-[15px] font-bold">{p.title}</span>
                       <span className="mt-1 flex items-center gap-1.5">
-                        <Badge>{p.engine === "beats" ? "Animation" : PHASES[phase]?.label}</Badge>
+                        <Badge>{p.film ? `${p.film.scenes.length} ${p.film.scenes.length === 1 ? "scene" : "scenes"}, ${STEP_LOOK[p.film.step].label.toLowerCase()}` : PHASES[phase]?.label}</Badge>
                         <span className="text-[11px] text-muted-foreground">
-                          {p.aspect} · {p.type}
+                          {p.film ? p.aspect : `${p.aspect} · ${p.type}`}
                         </span>
                       </span>
                       <span className={p.engine === "beats" ? "hidden" : "mt-1.5 flex gap-1"}>
@@ -186,9 +198,9 @@ export function StudioHome() {
         ))}
       </div>
       <p className="mt-6 text-sm text-muted-foreground">
-        Have a whole story?{" "}
+        Looking for the earlier film planner?{" "}
         <Link href="/studio/new" className="font-semibold text-brand-800 underline underline-offset-2">
-          Plan it as a film, from idea to script
+          It is still here
         </Link>
       </p>
     </div>

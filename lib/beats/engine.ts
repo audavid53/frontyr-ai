@@ -564,7 +564,7 @@ function rigSegment(doc: AnimDoc, before: Compiled | null, b: Beat, segs: Segmen
   const landed = last && p0 ? last.beat.start + p0.antic + p0.action : 0;
   const left = last && p0 && b.start >= landed - 0.05 && b.start < last.beat.start + p0.dur - 0.02 ? 1 - Math.max(0, b.start - landed) / Math.max(0.05, p0.settle) : 0;
   const solved = solveRig(b.rig!, b, startOf(start), H, {
-    style: doc.style, feel, tempo: 1 + (TEMPO[b.intent] ** k - 1) * 0.8, touch: thing,
+    style: doc.style, feel, loose: el.loose, tempo: 1 + (TEMPO[b.intent] ** k - 1) * 0.8, touch: thing,
     under: under && { p: under.centre, size: under.half.map((v) => v * 2) as Vec3, round: false },
     boost: left * 0.3 * (last?.solved.impact ?? 0),
   });
@@ -967,10 +967,16 @@ const rawAt = (segs: Segment[], t: number): { raw: Raw; seg: Segment; index: num
 /** Shots that place this element, as moments it is put somewhere new. */
 const marksOf = (doc: AnimDoc, id: string) => doc.shots.filter((s) => s.marks[id]).map((s) => ({ t: s.start, ...s.marks[id] }));
 
+/** How heavy an action is for the one who does it: the beat's own weight, moved by the weight of the body. */
+export const weightOf = (el: Pick<AnimElement, "mass"> | undefined, b: Pick<Beat, "weight">) => (el?.mass === undefined ? b.weight : clamp(b.weight + (el.mass - 0.5) * 0.9, 0, 1));
+export const weighed = (el: AnimElement | undefined, b: Beat): Beat => (el?.mass === undefined || el.mass === 0.5 ? b : { ...b, weight: weightOf(el, b) });
+
 function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null): CharTrack {
   const { doc, keys } = c;
   const style = STYLES[doc.style];
-  const mine = doc.beats.filter((b) => b.el === el.id).sort((a, b) => a.start - b.start);
+  // A heavy character makes every action of theirs heavier.
+  const mine = doc.beats.filter((b) => b.el === el.id).map((b) => weighed(el, b)).sort((a, b) => a.start - b.start);
+  const overlap = style.overlap * (el.loose ?? 1);
   const segs: Segment[] = [];
   const first = rest(el.pos, el.facing, el.pose, el.height);
   segs.push({ t0: -1e9, t1: -1e9, at: () => first, lag: NO_LAG });
@@ -1005,7 +1011,7 @@ function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null)
       const now = rawAt(segs, b.start).raw;
       const solids = solidsFor(doc, b, now, el.height);
       const { at, keys: played } = poseSegment(b, now, el, style, solids, keys);
-      segs.push({ t0: b.start, t1: b.start + phases(b).dur, beat: b, at, lag: lags(b, style.overlap) });
+      segs.push({ t0: b.start, t1: b.start + phases(b).dur, beat: b, at, lag: lags(b, overlap) });
       const times = poseTimes(b);
       played.forEach((k, i) => {
         // A pose reached at full speed that folds the body is a hit.
@@ -1017,7 +1023,7 @@ function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null)
     if (b.free) {
       const now = rawAt(segs, b.start).raw;
       if (under(b)) added.push(freeAdded(b, now, el, keys));
-      else segs.push({ t0: b.start, t1: b.start + phases(b).dur, beat: b, at: freeSegment(b, now, el, keys), lag: lags(b, style.overlap) });
+      else segs.push({ t0: b.start, t1: b.start + phases(b).dur, beat: b, at: freeSegment(b, now, el, keys), lag: lags(b, overlap) });
     }
     if (b.speech?.line.trim()) added.push(speechAdded(b, m.region !== "arms" && !handsBusy(b), keys));
     if (b.free || m.region === "voice") continue;
@@ -1027,7 +1033,7 @@ function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null)
     }
     const from = rawAt(segs, b.start).raw;
     const ph = phases(b);
-    segs.push({ t0: b.start, t1: b.start + ph.dur, beat: b, at: bodySegment(b, from, el, style.exaggerate, keys), lag: lags(b, style.overlap) });
+    segs.push({ t0: b.start, t1: b.start + ph.dur, beat: b, at: bodySegment(b, from, el, style.exaggerate, keys), lag: lags(b, overlap) });
     if (m.impact) impacts.push({ t: b.start + ph.antic + ph.action, strength: m.impact * (0.6 + 0.6 * b.weight) });
   }
   return { kind: "character", el, segs, overlays, added, impacts };
@@ -1293,12 +1299,32 @@ function rigAt(tr: CharTrack, t: number): Rig {
   return out;
 }
 
+/**
+ * Squash and stretch of the skeleton itself, not only of its parts: a body that gives more than usual sinks into its
+ * landings and lengthens at speed from the hips up, one that gives less keeps its length. Hands ride with the chest
+ * unless they are down on something; the feet stay where they are.
+ */
+function rubber(balls: Record<Ball, BallState>, H: number, more: number): void {
+  const floor = Math.min(balls.footL.p[1], balls.footR.p[1]);
+  const k = (b: Ball) => clamp((balls[b].squash - 1) * 0.9 + (balls[b].stretch - 1) * Math.abs(balls[b].dir[1]) * 0.8, -0.4, 0.4) * more;
+  const [hip, mid, top] = [balls.hips.p[1], balls.chest.p[1], balls.head.p[1]];
+  const hips = Math.max(Math.min(0, 0.08 * H - (hip - floor)), k("hips") * Math.max(0, hip - floor) * 0.35);
+  const chest = hips + Math.max(0, mid - hip) * k("chest");
+  const head = chest + Math.max(0, top - mid) * k("head");
+  const lift = (b: Ball, by: number) => (balls[b].p = add(balls[b].p, [0, by, 0]));
+  for (const h of ["handL", "handR"] as const) lift(h, chest * clamp((balls[h].p[1] - floor) / (0.2 * H) - 0.3, 0, 1));
+  lift("hips", hips);
+  lift("chest", chest);
+  lift("head", head);
+}
+
 /** The whole body at a moment. `still` shows the drawing itself, for posing: nothing lags and nothing is stretched by speed. */
 export function bodyAt(c: Compiled, id: string, t: number, still = false): BodyState | null {
   const tr = c.tracks.get(id);
   if (!tr || tr.kind !== "character") return null;
   const style = STYLES[c.doc.style];
   const H = tr.el.height;
+  const squashy = style.squash * (tr.el.squash ?? 1);
   const { raw, seg } = rawAt(tr.segs, t);
   const loose = seg.beat ? 1.15 - 0.5 * seg.beat.weight : 0.8;
   const dt = still ? 0 : Math.min(1 / 48, Math.max(0, sinceCut(tr.segs, t)));
@@ -1311,7 +1337,7 @@ export function bodyAt(c: Compiled, id: string, t: number, still = false): BodyS
     const len = Math.hypot(...v);
     const speed = dt > 1e-3 ? len / dt / H : 0;
     const share = b === "hips" ? 1 : b === "chest" ? 0.8 : b === "head" ? 0.55 : 0.7;
-    const stretch = 1 + clamp((speed - 0.6) * 0.055 * style.squash * loose, 0, 0.45) * share;
+    const stretch = 1 + clamp((speed - 0.6) * 0.055 * squashy * loose, 0, tr.el.squash === undefined ? 0.45 : 0.45 * Math.max(1, tr.el.squash)) * share;
     balls[b] = { p, dir: len > 1e-6 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 1, 0], stretch, squash: 1 };
   }
   const floor = Math.min(balls.footL.p[1], balls.footR.p[1]);
@@ -1321,8 +1347,9 @@ export function bodyAt(c: Compiled, id: string, t: number, still = false): BodyS
     const late = b === "chest" ? 0.03 : b === "head" ? 0.06 : 0;
     const press = b === "hips" ? fold * 0.2 : b === "chest" ? fold * 0.1 : 0;
     const drawn = rig.stretch * (b === "hips" ? 0.3 : b === "chest" ? 0.24 : b === "head" ? 0.12 : 0);
-    balls[b].squash = clamp(1 - ((still ? 0 : ring(tr.impacts, t - late)) * share + press - drawn) * style.squash, 0.5, 1.4);
+    balls[b].squash = clamp(1 - ((still ? 0 : ring(tr.impacts, t - late)) * share + press - drawn) * squashy, 0.5, 1.4);
   }
+  if ((tr.el.squash ?? 1) !== 1 && !raw.over) rubber(balls, H, (tr.el.squash ?? 1) - 1);
   let look = raw.look;
   for (const o of tr.overlays) {
     if (o.region !== "head" || t < o.t0 || t > o.t1) continue;
@@ -1338,7 +1365,7 @@ export function bodyAt(c: Compiled, id: string, t: number, still = false): BodyS
     // Speech squashes and stretches the head as a landing does, only smaller: long on an open vowel, flat on closed lips.
     const say = a.speech && mouthAt(a.speech.plan, t - a.speech.from);
     if (say) {
-      const k = (0.4 + 0.6 * a.beat.speech!.energy) * Math.max(0.35, style.squash);
+      const k = (0.4 + 0.6 * a.beat.speech!.energy) * Math.max(0.35, squashy);
       balls.head.squash = clamp(balls.head.squash + (say.open * 0.13 - say.press * 0.09) * k, 0.5, 1.4);
       balls.chest.squash = clamp(balls.chest.squash + say.open * 0.035 * k, 0.5, 1.4);
     }

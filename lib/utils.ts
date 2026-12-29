@@ -17,9 +17,10 @@ export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** 75.4 -> "01:15.4" */
 export function formatTime(sec: number, withTenths = true): string {
   const s = Math.max(0, sec);
-  const m = Math.floor(s / 60);
-  const r = s - m * 60;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s - h * 3600) / 60);
+  const r = s - h * 3600 - m * 60;
   const whole = Math.floor(r);
-  const base = `${String(m).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+  const base = `${h ? `${h}:` : ""}${String(m).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
   return withTenths ? `${base}.${Math.floor((r - whole) * 10)}` : base;
 }
