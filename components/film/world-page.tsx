@@ -2,14 +2,14 @@
 // The world, first in 2D: everyone and every place as a picture. A character also has a body here: how heavy it is and how
 // far it gives, which is what the animation is made with.
 import { useState } from "react";
-import { CircleNotch, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
+import { CircleNotch, Cube, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
 import { CharacterCard, PlaceCard, StyleCardView, writeWorld } from "@/components/studio/phases/world-cards";
 import { VoicePicker } from "@/components/studio/timeline/panels";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { makeCharacter, makePlace, setBody } from "@/lib/film/film";
-import { canDraw, drawCost, drawPlace, drawSheet } from "@/lib/pictures";
+import { canDraw, drawCost, drawPlace, drawSheet, matchToPicture, unmatched } from "@/lib/pictures";
 import { useProjects } from "@/lib/store";
 import type { Character, Project } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
@@ -50,7 +50,24 @@ export function WorldPage({ project }: { project: Project }) {
       const url = await drawPlace(latest(), e);
       update(project.id, (d) => { const x = d.environments.find((y) => y.id === e.id); if (x) setView(x, "Wide view", "Wide view", url, "generated"); }, { track: false });
     }
+    await match();
   });
+  const waiting = [...project.characters, ...project.environments].filter(unmatched);
+  /** The 3D stand-ins are read from the pictures, a few at a time. */
+  const match = async () => {
+    const list = [...latest().characters, ...latest().environments].filter(unmatched);
+    let next = 0;
+    let done = 0;
+    setBusy("match");
+    await Promise.all(Array.from({ length: 3 }, async () => {
+      while (next < list.length) {
+        const change = await matchToPicture(list[next++]);
+        if (change) (update(project.id, change, { track: false }), done++);
+      }
+    }));
+    if (done) toast(`${done} ${done === 1 ? "3D stand-in matches its picture" : "3D stand-ins match their pictures"} now. Lay a scene out again to use the new set.`, "success");
+    else if (list.length) toast("Matching needs an OpenAI key on the server. The words of each card are used until then.", "error");
+  };
   const addCharacter = () => {
     const c = makeCharacter(project, `Character ${project.characters.length + 1}`);
     update(project.id, (d) => void d.characters.push(c));
@@ -79,9 +96,14 @@ export function WorldPage({ project }: { project: Project }) {
           <Button size="sm" variant="soft" className="h-10 rounded-full px-4" disabled={!!busy || !project.film?.scenes.some((s) => s.beats.length)} onClick={() => (setBusy("write"), void attempt(() => writeWorld(latest())))}>
             {busy === "write" ? <CircleNotch weight="bold" className="animate-spin" /> : <PencilSimple weight="fill" />} Describe from the script
           </Button>
+          {waiting.length && !(people.length + places.length) ? (
+            <Button size="sm" variant="primary" className="h-10 rounded-full px-4" disabled={!!busy} onClick={() => void attempt(match)}>
+              {busy === "match" ? <CircleNotch weight="bold" className="animate-spin" /> : <Cube weight="fill" />} {busy === "match" ? "Matching…" : `Match the 3D to the pictures, ${waiting.length}`}
+            </Button>
+          ) : null}
           {people.length + places.length ? (
             <Button size="sm" variant="primary" className="h-10 rounded-full px-4" disabled={!!busy || !canDraw()} onClick={() => void drawAll()}>
-              {busy && busy !== "write" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {busy && busy !== "write" ? "Drawing…" : `Draw everything in 2D${canDraw() ? ` · ${cost} credits` : ""}`}
+              {busy && busy !== "write" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {busy === "match" ? "Matching the 3D…" : busy && busy !== "write" ? "Drawing…" : `Draw everything in 2D${canDraw() ? ` · ${cost} credits` : ""}`}
             </Button>
           ) : null}
         </div>

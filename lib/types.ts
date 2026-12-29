@@ -1,8 +1,9 @@
 // Frontyr project model. One project = one JSON document, so it can be stored as a single
 // row (jsonb) and synced cheaply. Every stage reads from and writes to this shape.
 import { z } from "zod";
-import type { AnimDoc } from "./beats/types";
+import type { AnimDoc, Wear } from "./beats/types";
 import type { Film } from "./film/types";
+import type { Piece } from "./world/kit";
 
 export const VIDEO_TYPES = [
   { id: "story", label: "Story", blurb: "Characters, scenes, a beginning-middle-end.", available: true },
@@ -15,6 +16,7 @@ export type VideoType = (typeof VIDEO_TYPES)[number]["id"];
 export const ASPECTS = [
   { id: "9:16", label: "9:16", hint: "Reels · TikTok · Shorts", w: 9, h: 16 },
   { id: "16:9", label: "16:9", hint: "YouTube · TV", w: 16, h: 9 },
+  { id: "4:3", label: "4:3", hint: "Classic frame", w: 4, h: 3 },
   { id: "1:1", label: "1:1", hint: "Feed", w: 1, h: 1 },
   { id: "4:5", label: "4:5", hint: "Portrait feed", w: 4, h: 5 },
   { id: "2.39:1", label: "2.39:1", hint: "Cinemascope", w: 2.39, h: 1 },
@@ -367,6 +369,9 @@ export interface Character {
   model?: Model3D;
   /** Animation: weight 0…1, squash and stretch 0…2, looseness 0…2 (lib/beats/types.ts AnimElement). */
   body?: { mass?: number; squash?: number; loose?: number };
+  /** What they look like in 3D, and the picture it was read from (lib/world/look.ts). */
+  wear?: Wear;
+  matched?: string;
 }
 
 /* ───────────────────────── Environments ───────────────────────── */
@@ -387,6 +392,8 @@ export interface SceneObject {
   animated?: boolean;
   description?: string;
   model?: Model3D;
+  /** Lit from inside: a screen, a lamp. */
+  glow?: boolean;
 }
 
 export interface Environment {
@@ -413,7 +420,13 @@ export interface Environment {
   size: [number, number]; // width (x) × depth (z) in metres
   floorColor: string;
   skyColor: string;
+  /** The sky where it meets the ground, when it is another colour than above. */
+  horizonColor?: string;
   objects: SceneObject[];
+  /** The set as known pieces (lib/world/kit.ts). `objects` holds the shapes they are built from. */
+  pieces?: Piece[];
+  /** The picture the set was matched to. */
+  matched?: string;
   approved?: boolean;
   visionNotes?: string;
   /** Where the camera stood for the set picture (imageUrl/refUrl), so the 3D set can be matched to it. */

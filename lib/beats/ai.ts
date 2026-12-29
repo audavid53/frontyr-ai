@@ -4,6 +4,7 @@ import { z } from "zod";
 import { clamp, uid } from "@/lib/utils";
 import type { Vec3 } from "@/lib/types";
 import { EYES, isEyes, isMouth, MOUTHS } from "./faces";
+import { mapTouches } from "./contacts";
 import { makeBeat } from "./make";
 import { isMove, moveOf } from "./moves";
 import { isPose } from "./poses";
@@ -70,6 +71,15 @@ export const BeatsAI = z.object({
       eyes: z.enum(Object.keys(EYES) as [keyof typeof EYES]).nullable(),
       mouth: z.enum(Object.keys(MOUTHS) as [keyof typeof MOUTHS]).nullable(),
       catchBy: z.object({ element: z.string(), ball: z.enum(BALLS) }).nullable().describe("objects only: who has it at the end"),
+      touches: z.array(z.object({
+        t: z.number().describe("seconds from the start of this beat"),
+        on: z.string().describe("element id, 'floor' or 'point'"),
+        ball: z.enum(BALLS).nullable().describe("which part of that person"),
+        point: V.nullable().describe("world metres, only with 'point'"),
+        hold: z.number().describe("seconds it stays there, 0 for a touch"),
+        under: z.boolean().describe("below the hand, as in a dribble"),
+        past: z.number().describe("metres past the hand, the head of a racket; else 0"),
+      })).nullable().describe("objects only: every contact in time order"),
     }),
   ),
 });
@@ -156,6 +166,8 @@ export function mapBeats(ai: BeatsAI, elements: { id: string; kind: "character" 
       ...(kind === "character" && (isEyes(a.eyes) || isMouth(a.mouth)) ? { face: { ...(isEyes(a.eyes) ? { eyes: a.eyes } : {}), ...(isMouth(a.mouth) ? { mouth: a.mouth } : {}) } } : {}),
       ...(a.catchBy && kind === "prop" && kinds.has(a.catchBy.element) && a.catchBy.element !== a.element ? { catchBy: { to: a.catchBy.element, ball: a.catchBy.ball } } : {}),
     });
+    const contacts = kind === "prop" && a.touches?.length ? mapTouches(a.touches, kinds, a.element) : undefined;
+    if (contacts) Object.assign(beat, { touches: contacts.touches, dur: clamp(Math.max(beat.dur, contacts.secs + 0.3), LIMITS.beat[0], LIMITS.beat[1]), antic: { ...beat.antic, secs: 0 }, path: { shape: "none", to: [0, 0, 0], height: 0, bend: 0 }, catchBy: undefined });
     beat.reading = a.reading.trim().slice(0, 500) || undefined;
     if (kind === "character" && (a.drawings === 2 || a.drawings === 3 || a.drawings === 4)) beat.on = a.drawings;
     // Springs do the travel, the timing and the follow-through.

@@ -15,6 +15,7 @@ export const PEOPLE: Preset[] = [
 ];
 export const OBJECTS: Preset[] = [
   { name: "Ball", words: "ball|football|basketball|rock|stone", make: { shape: "sphere", size: [0.3, 0.3, 0.3], color: "#ff7a59" } },
+  { name: "Shuttlecock", words: "shuttlecock|birdie", make: { shape: "cone", size: [0.12, 0.13, 0.12], color: "#f7f4ea" } },
   { name: "Crate", words: "crate|box|block", make: { shape: "box", size: [0.7, 0.7, 0.7], color: "#b98a56" } },
   { name: "Seat", words: "seat|chair|stool|bench", make: { shape: "box", size: [0.6, 0.42, 0.5], color: "#7a5c43" } },
   { name: "Table", words: "table|desk|counter", make: { shape: "box", size: [1.4, 0.75, 0.8], color: "#9c7350" } },

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3, DataTexture, BackSide, Mesh, MirroredRepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
+import { BufferAttribute, BufferGeometry, Color, LinearFilter, DoubleSide, Group, LatheGeometry, PerspectiveCamera, Plane, Raycaster, SphereGeometry, Vector2, Vector3, DataTexture, BackSide, Mesh, MirroredRepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
 import { PrimitiveMesh } from "@/components/three/primitive";
 import { shotCamera } from "@/lib/beats/compose";
 import { ballAt, bodyAt, centreAt, compile, freeFrom, limbs, originOf, phases, poseTimes, propAt, rotY, setFree } from "@/lib/beats/engine";
@@ -16,6 +16,7 @@ import { BALL_COLOR, docEnd, onStage, type AnimDoc, type AnimElement, type Ball 
 import { moveOf } from "@/lib/beats/moves";
 import type { Vec3 } from "@/lib/types";
 import { mainPicture } from "@/lib/world";
+import { placeWithSet, wearOf } from "@/lib/world/look";
 import { canPose, LAYER_HANDLES, POSE_LAYERS, POSE_LAYER_LABEL, posesFrom, pullHandle, setPoses, toBeat, type Handle, type PoseLayer } from "@/lib/beats/pose-tools";
 import { cn } from "@/lib/utils";
 import { BallBody } from "./ball-body";
@@ -186,6 +187,8 @@ function Tree({ el }: { el: AnimElement }) {
   );
 }
 
+const UP = new Vector3(0, 1, 0);
+const tip = new Vector3();
 function Prop({ el, selected, onSelect, onDown }: { el: AnimElement; selected: boolean; onSelect: () => void; onDown: (e: ThreeEvent<PointerEvent>) => void }) {
   const { compiled, doc } = useEditorApi();
   const ref = useRef<Group>(null);
@@ -194,6 +197,18 @@ function Prop({ el, selected, onSelect, onDown }: { el: AnimElement; selected: b
     if (!g) return;
     const s = propAt(compiled, el.id, drawnAt(doc, usePlayer.getState().t, el.id));
     g.position.set(...s.p);
+    if (el.grip === "arm" && el.attach) {
+      // Along the forearm, like a racket: the handle in the palm, the head beyond it.
+      const b = bodyAt(compiled, el.attach.to, drawnAt(doc, usePlayer.getState().t, el.attach.to));
+      const side = el.attach.ball === "handL" ? "elbowL" : "elbowR";
+      if (b) {
+        const h = b.balls[el.attach.ball].p;
+        g.position.set(...h);
+        g.quaternion.setFromUnitVectors(UP, hit.set(...h).sub(tip.set(...limbs(b)[side])).normalize());
+        g.scale.set(1, 1, 1);
+        return;
+      }
+    }
     g.rotation.set(0, el.facing * DEG, -s.spin);
     const w = 1 / Math.sqrt(s.squash);
     g.scale.set(w, s.squash, w);
@@ -208,7 +223,7 @@ function Prop({ el, selected, onSelect, onDown }: { el: AnimElement; selected: b
         onSelect();
       }}
     >
-      {el.shape === "tree" ? <Tree el={el} /> : <PrimitiveMesh shape={el.shape} color={el.color} selected={selected} scale={el.shape === "plane" ? [el.size[0], el.size[1], 1] : el.size} />}
+      {el.parts?.length ? el.parts.map((p, i) => <PrimitiveMesh key={i} shape={p.shape} color={p.color} emissive={p.glow ? p.color : undefined} selected={selected} position={p.pos} rotation={p.rot?.map((v) => v * DEG) as Vec3 | undefined} scale={p.size} />) : el.shape === "tree" ? <Tree el={el} /> : <PrimitiveMesh shape={el.shape} color={el.color} selected={selected} scale={el.shape === "plane" ? [el.size[0], el.size[1], 1] : el.size} />}
     </group>
   );
 }
@@ -383,7 +398,7 @@ function World() {
   const { doc, project, compiled, live, commit } = useEditorApi();
   const view = useView();
   const { camera, gl, controls } = useThree();
-  const env = project.environments.find((e) => e.id === doc.envId);
+  const env = placeWithSet(project.environments.find((e) => e.id === doc.envId));
   const dots = view.look === "dots";
   const beat = view.sel?.kind === "beat" ? doc.beats.find((b) => b.id === view.sel!.id) : undefined;
 
@@ -522,15 +537,16 @@ function World() {
     );
   };
 
-  const sky = dots ? "#000000" : (env?.skyColor ?? doc.sky);
+  const sky = dots ? "#000000" : (env?.horizonColor ?? env?.skyColor ?? doc.sky);
   return (
     <>
       <color attach="background" args={[sky]} />
       {dots ? null : (
         <>
-          <fog attach="fog" args={[sky, 22, 60]} />
-          <hemisphereLight args={["#ffffff", "#b9c79f", 1.5]} />
-          <directionalLight position={[5, 11, 8]} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} shadow-bias={-0.0006} shadow-normalBias={0.03} />
+          <fog attach="fog" args={env?.horizonColor ? [sky, 24, 68] : [sky, 22, 60]} />
+          <hemisphereLight args={env?.horizonColor ? [env.skyColor, env.horizonColor, 2.7] : ["#ffffff", "#b9c79f", 1.5]} />
+          {env?.horizonColor && !mainPicture(env) ? <SkyDome top={env.skyColor} low={env.horizonColor} /> : null}
+          <directionalLight position={[5, 11, 8]} color={env?.horizonColor ? "#ffe6c9" : "#ffffff"} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} shadow-bias={-0.0006} shadow-normalBias={0.03} />
           <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={(e) => e.delta <= 4 && useView.getState().set({ sel: null, ball: null })}>
             <circleGeometry args={[70, 48]} />
             <meshStandardMaterial color={env?.floorColor ?? doc.floor} roughness={1} />
@@ -538,14 +554,14 @@ function World() {
           {env && mainPicture(env) ? <Backdrop url={mainPicture(env)!} /> : null}
           {view.camera === "free" ? <gridHelper args={[40, 40, "#7ea04c", "#a9bf83"]} position={[0, 0.004, 0]} /> : null}
           {env?.objects.map((o) => (
-            <PrimitiveMesh key={o.id} shape={o.shape} color={o.color} position={o.position} rotation={[o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG]} scale={o.shape === "plane" ? [o.scale[0], o.scale[1], 1] : o.scale} />
+            <PrimitiveMesh key={o.id} shape={o.shape} color={o.color} emissive={o.glow ? o.color : undefined} position={o.position} rotation={[o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG]} scale={o.shape === "plane" ? [o.scale[0], o.scale[1], 1] : o.scale} />
           ))}
         </>
       )}
       {doc.elements.map((el) => {
         const selected = view.sel?.kind === "element" && view.sel.id === el.id;
         const onSelect = () => useView.getState().set({ sel: { kind: "element", id: el.id }, ball: null });
-        if (el.kind === "character") return <Entrance key={el.id} el={el} always={selected}><BallBody el={el} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} /></Entrance>;
+        if (el.kind === "character") return <Entrance key={el.id} el={el} always={selected}><BallBody el={el} wear={el.wear ?? wearOf(project.characters.find((c) => c.id === el.refId), project.characters.findIndex((c) => c.id === el.refId))} selected={selected} onSelect={() => (view.look === "body" || beat?.el !== el.id ? onSelect() : undefined)} onBallDown={onBall(el)} /></Entrance>;
         return dots && !el.attach ? null : <Prop key={el.id} el={el} selected={selected} onSelect={onSelect} onDown={onBase(el)} />;
       })}
       <RigHandles drag={drag} />
@@ -567,6 +583,32 @@ function Entrance({ el, always, children }: { el: AnimElement; always: boolean; 
     if (ref.current) ref.current.visible = always || onStage(doc, el, usePlayer.getState().t);
   });
   return <group ref={ref}>{children}</group>;
+}
+
+/** A sky that changes from the ground up, for a sunset or a night. */
+function SkyDome({ top, low }: { top: string; low: string }) {
+  const ref = useRef<Mesh>(null);
+  const map = useMemo(() => {
+    const [a, b] = [new Color(low), new Color(top)];
+    const px = new Uint8Array(64 * 4);
+    for (let i = 0; i < 64; i++) {
+      const c = a.clone().lerp(b, Math.min(1, Math.max(0, (i / 63 - 0.5) / 0.13))).convertLinearToSRGB();
+      px.set([c.r * 255, c.g * 255, c.b * 255, 255], i * 4);
+    }
+    const t = new DataTexture(px, 1, 64);
+    t.colorSpace = SRGBColorSpace;
+    t.magFilter = LinearFilter;
+    t.needsUpdate = true;
+    return t;
+  }, [top, low]);
+  useEffect(() => () => map.dispose(), [map]);
+  useFrame(({ camera }) => ref.current?.position.copy(camera.position));
+  return (
+    <mesh ref={ref} raycast={() => null} renderOrder={-10}>
+      <sphereGeometry args={[64, 24, 24]} />
+      <meshBasicMaterial map={map} side={BackSide} fog={false} depthWrite={false} toneMapped={false} />
+    </mesh>
+  );
 }
 
 /** The picture of the place, far behind the stage all the way round, so any shot has it at its back. */

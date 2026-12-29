@@ -10,6 +10,7 @@ import { BALL_LABEL, isEnd, JOINT_LABEL, SPACING_LABEL, SPACINGS, type Ball, typ
 import { cn, uid } from "@/lib/utils";
 import { saveVersion } from "@/lib/store";
 import { Section, Slide, Words } from "./fields";
+import { placeWithSet } from "@/lib/world/look";
 import { redrawPose } from "./generate";
 import { SpacingIcon } from "./spacing-icon";
 import { useEditorApi, usePlayer, useView } from "./state";
@@ -78,7 +79,7 @@ export function PosePanel({ beat, actions }: { beat: Beat; actions?: React.React
     if (!key) return;
     setBusy("Redrawing");
     try {
-      const r = await redrawPose(doc, beat, key.id, words, { aspect, env: project.environments.find((e) => e.id === doc.envId), show, step: setBusy });
+      const r = await redrawPose(doc, beat, key.id, words, { aspect, env: placeWithSet(project.environments.find((e) => e.id === doc.envId)), show, step: setBusy });
       if (!r.beat) return toast(`${r.problem ?? "That pose could not be drawn"}.`, "error");
       await saveVersion(project.id, "Before redrawing a pose");
       edit((d) => {

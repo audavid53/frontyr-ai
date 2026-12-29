@@ -19,6 +19,8 @@ import { PRINCIPLES, STYLE_NOTES } from "@/lib/beats/skill";
 import type { AnimDoc, AnimElement } from "@/lib/beats/types";
 import { saveVersion } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { placeWithSet } from "@/lib/world/look";
+import { ModelPicker } from "@/components/film/models";
 import { Popover } from "./fields";
 import { rewriteBeat, writeBeats } from "./generate";
 import { useEditorApi, usePlayer, useView } from "./state";
@@ -54,7 +56,7 @@ export function PromptBar() {
   const key = beat?.id ?? "";
   const text = typed.for === key ? typed.text : (beat?.text ?? "");
   const setText = (v: string) => setTyped({ for: key, text: v });
-  const stage = { aspect, env: project.environments.find((e) => e.id === doc.envId), show, step: setBusy };
+  const stage = { aspect, env: placeWithSet(project.environments.find((e) => e.id === doc.envId)), show, step: setBusy };
 
   const create = async (words: string) => {
     if (words.trim().length < 3) return toast("Say what happens first.", "error");
@@ -246,6 +248,7 @@ export function PromptBar() {
               }
             </Popover>
           )}
+          <ModelPicker />
           <Popover label="Animation style" up button={<><span className="text-muted-foreground max-sm:hidden">Style</span> {STYLE_NOTES.find((s) => s.id === doc.style)?.label.split(" ")[0]} <CaretDown weight="bold" className="size-3" /></>} className="w-72">
             {(close) => (
               <>

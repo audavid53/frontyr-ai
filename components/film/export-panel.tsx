@@ -8,8 +8,10 @@ import { useEditorApi, usePlayer, useView } from "@/components/beats/state";
 import { isH264 } from "@/components/studio/render/recorder";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
+import { useAiChoice } from "@/lib/ai-choice";
 import { api, uploadFile } from "@/lib/api";
 import { docEnd } from "@/lib/beats/types";
+import { boardsOf } from "@/lib/film/board";
 import { isLaid } from "@/lib/film/film";
 import { isRunning, picturesFor, stretches, stretchKey, stretchPrompt, takeFor, takesOf, type Stretch } from "@/lib/film/render";
 import type { FilmScene, Take } from "@/lib/film/types";
@@ -39,6 +41,8 @@ const ratio = (p: Project) => {
   const a = ASPECTS.find((x) => x.id === p.aspect) ?? ASPECTS[1];
   return a.w / a.h;
 };
+/** Video models take three shapes, so a 4:3 or 4:5 film goes out in the nearest one. */
+const clipShape = (r: number) => (r > 1.15 ? "16:9" : r < 0.87 ? "9:16" : "1:1");
 const ext = (mime: string) => (mime.includes("mp4") ? "mp4" : "webm");
 const save = (blob: Blob, name: string) => {
   const a = document.createElement("a");
@@ -64,14 +68,14 @@ async function render(p: Project, sceneId: string, x: Stretch, model: VideoOptio
   const [video, frame] = await Promise.all([info.video ? uploadFile(new File([shot.blob], `animatic.${ext(shot.mime)}`, { type: shot.mime }), "video") : null, uploadFile(await fileOf(shot.firstFrame, "frame.jpg"), "image")]);
   if (info.video ? !uploaded(video?.url) : !uploaded(frame.url)) throw new Error("The animatic could not be uploaded, so nothing was sent and no credits were used. Check that storage is set up.");
   const now = latest(p.id);
-  const pictures = picturesFor(now, scene.anim, x).filter((r) => uploaded(r.url)).slice(0, info.video ? info.images : Math.max(0, info.images - 1));
+  const pictures = picturesFor(now, scene.anim, x, boardsOf(scene, scene.anim)).filter((r) => uploaded(r.url)).slice(0, info.video ? info.images : Math.max(0, info.images - 1));
   const take: Take = { id: uid("tk"), shot: x.id, from: x.from, to: x.to, model, key: stretchKey(scene.anim, x), at: Date.now() };
   const r = await api<{ job: VideoJob }>("/api/video/generate", {
     projectId: p.id,
     segmentId: `${sceneId}-${x.id}`.replace(/[^\w-]/g, "_").slice(0, 80),
     option: model,
     seconds: clipSeconds(x.to - x.from),
-    aspect: p.aspect,
+    aspect: clipShape(ratio(p)),
     prompt: stretchPrompt(now, scene.anim, x, { pictures: [...(info.video ? [] : ["the opening frame of the animatic"]), ...pictures.map((q) => q.label)], video: !!info.video, frame: !info.video, limit: promptLimit(info.family) - 24 * info.images - 100 }),
     mode: "reference",
     previzUrl: video?.url,
@@ -181,7 +185,8 @@ export function ExportPanel() {
   const credits = useCredits();
   const me = useMe();
   const offered = Object.keys(VIDEO_OPTIONS).filter((id) => credits.videoOptions.includes(id)) as VideoOptionId[];
-  const stored = videoOption(project.render.genModel);
+  const preferred = useAiChoice((s) => s.video);
+  const stored = videoOption(project.render.genModel ?? preferred);
   const model = offered.length && !offered.includes(stored) ? offered[0] : stored;
   const list = stretches(doc);
   const film_ = project.film!;
@@ -205,7 +210,7 @@ export function ExportPanel() {
     save(r.blob, `${name}.${ext(r.mime)}`);
     toast("The video is saved.", "success");
   });
-  const words = () => list.map((x) => stretchPrompt(project, doc, x, { pictures: picturesFor(project, doc, x).map((q) => q.label), video: true, frame: false, limit: 12_000 })).join("\n\n\n");
+  const words = () => list.map((x) => stretchPrompt(project, doc, x, { pictures: picturesFor(project, doc, x, boardsOf(scene, doc)).map((q) => q.label), video: true, frame: false, limit: 12_000 })).join("\n\n\n");
 
   return (
     <div className="space-y-6 p-4 pb-10">

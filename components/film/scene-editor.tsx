@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowsClockwise, CircleNotch, Eye, PersonSimpleRun, Scissors, SpeakerHigh, X } from "@phosphor-icons/react";
 import { Popover, Toggle } from "@/components/beats/fields";
-import { rewriteBeat } from "@/components/beats/generate";
+import { shotGroups, viewAt, writeShot } from "@/components/beats/generate";
 import { duplicateBeat, Inspector, removeBeat, removeElement, removeShot, removeSound } from "@/components/beats/inspector";
 import { ElementsPanel } from "@/components/beats/panels";
 import { PlanView } from "@/components/beats/plan-view";
@@ -17,7 +17,7 @@ import { toast } from "@/components/ui/toast";
 import { retime } from "@/lib/beats/actions";
 import { compile } from "@/lib/beats/engine";
 import { hasReference } from "@/lib/beats/references";
-import type { AnimDoc } from "@/lib/beats/types";
+import type { AnimDoc, Beat } from "@/lib/beats/types";
 import { isBehind, isLaid } from "@/lib/film/film";
 import { layOut, recut } from "@/lib/film/layout";
 import { keepSound } from "@/lib/film/sounds";
@@ -27,9 +27,11 @@ import { ASPECTS, type Project } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
 import { useMe } from "@/lib/use-me";
 import { cn } from "@/lib/utils";
+import { placeWithSet } from "@/lib/world/look";
 import { missingAudio, recordAudio, tooMany } from "./audio";
 import { ExportPanel, Takes } from "./export-panel";
 import { SoundTrack } from "./sound-track";
+import { BoardOverlay, Storyboard } from "./storyboard";
 
 /** Keys that belong to the focused control: anything in a field, and Space on a button reached by keyboard. */
 const taken = (e: KeyboardEvent) => {
@@ -43,6 +45,7 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
   const pending = useRef<AnimDoc | null>(null);
   const stored = scene.anim;
   const still = step === "animatic";
+  const [board, setBoard] = useState(false);
   const doc = useMemo<AnimDoc>(() => (still ? { ...(draft ?? stored), hold: true } : (draft ?? stored)), [draft, stored, still]);
   const compiled = useMemo(() => compile(doc), [doc]);
   const shape = ASPECTS.find((a) => a.id === project.aspect) ?? ASPECTS[1];
@@ -110,6 +113,7 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
   }, [edit, doc]);
 
   const exporting = step === "export";
+  const boards = still && board;
   return (
     <EditorContext.Provider value={api}>
       <SoundTrack doc={doc} />
@@ -129,8 +133,15 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
           <main className={cn("relative flex min-w-0 flex-1 flex-col", exporting && "max-lg:h-[34dvh] max-lg:flex-none")}>
             <div className={cn("flex min-h-0 flex-1 gap-3 p-3 pb-2", mode === "layout" && "flex-col xl:flex-row")}>
               {mode === "layout" ? <div className="min-h-0 min-w-0 flex-1"><PlanView /></div> : null}
-              <Stage3D className="flex min-h-0 min-w-0 flex-1">{exporting ? <Takes /> : null}</Stage3D>
+              <Stage3D className="flex min-h-0 min-w-0 flex-1">{exporting ? <Takes /> : boards ? <BoardOverlay /> : null}</Stage3D>
             </div>
+            {still ? (
+              <div role="radiogroup" aria-label="Work on" className="absolute left-4 top-4 z-10 flex rounded-full bg-white p-1 text-xs font-extrabold shadow-sm">
+                {[["Stage", false], ["Storyboard", true]].map(([label, on]) => (
+                  <button key={String(label)} role="radio" aria-checked={board === on} onClick={() => (setBoard(!!on), set({ sel: null, panel: null }))} className={cn("h-7 rounded-full px-3", board === on ? "bg-[#16210c] text-white" : "text-foreground/65")}>{label}</button>
+                ))}
+              </div>
+            ) : null}
             <div className="absolute right-4 top-4 z-10 rounded-full bg-white shadow-sm"><ViewMenu id={project.id} /></div>
             {empty ? (
               <div className="absolute inset-0 grid place-items-center bg-background/80 text-sm font-bold">
@@ -146,15 +157,15 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
             </aside>
           ) : null}
         </div>
-        {exporting ? null : (
+        {exporting || boards ? null : (
           <>
             <Actions />
             <PromptBar />
           </>
         )}
-        <div className={cn("flex shrink-0 flex-col bg-white", exporting ? "h-[190px] max-lg:hidden" : "h-[31dvh] min-h-[190px] lg:h-[34dvh] lg:min-h-[256px]")}>
+        <div className={cn("flex shrink-0 flex-col bg-white", exporting ? "h-[190px] max-lg:hidden" : boards ? "h-[56dvh] lg:h-[52dvh]" : "h-[31dvh] min-h-[190px] lg:h-[34dvh] lg:min-h-[256px]")}>
           <Transport />
-          <Timeline />
+          {boards ? <Storyboard /> : <Timeline />}
         </div>
       </div>
     </EditorContext.Provider>
@@ -227,7 +238,6 @@ function Actions() {
   const animate = async () => {
     stop.current = false;
     await saveVersion(project.id, "Before generating motion");
-    const free = (id: string) => updateScene(project.id, scene.id, (s) => { const b = s.anim.beats.find((x) => x.id === id); if (b) delete b.held; });
     if (!me?.features.ai) {
       updateScene(project.id, scene.id, (s) => { for (const b of s.anim.beats) if (todo.some((x) => x.id === b.id)) delete b.held; });
       usePlayer.getState().seek(chosen?.start ?? 0);
@@ -235,32 +245,52 @@ function Actions() {
       return;
     }
     try {
-      for (const [i, b] of todo.entries()) {
-        if (stop.current) break;
-        setBusy(`Beat ${i + 1} of ${todo.length}: ${b.label}`);
-        const now = () => useProjects.getState().projects[project.id]?.film?.scenes.find((s) => s.id === scene.id);
-        const d = now()?.anim;
-        const beat = d?.beats.find((x) => x.id === b.id);
-        if (!d || !beat) continue;
-        const r = await rewriteBeat(d, beat, beat.text || beat.label, { aspect, env: project.environments.find((e) => e.id === d.envId), show });
-        if (r.problem && /429|too many|limit|credit/i.test(r.problem)) {
-          toast(`${r.problem} The rest are still drawings. Press again to carry on.`, "error");
-          break;
-        }
-        if (r.offline || !r.beat) {
-          free(b.id);
-          continue;
-        }
-        const made = { ...r.beat, from: beat.from };
-        updateScene(project.id, scene.id, (s) => {
-          const before = s.anim;
-          const by = made.dur - beat.dur;
-          // What waited for this beat keeps waiting for it, together with its cuts.
-          const after = (t: number) => t >= beat.start + beat.dur - 0.06;
-          const next: AnimDoc = { ...before, beats: [...before.beats.map((x) => (x.id === made.id ? made : Math.abs(by) > 0.02 && after(x.start) ? { ...x, start: x.start + by } : x)), ...r.extra], shots: before.shots.map((x) => (Math.abs(by) <= 0.02 ? x : after(x.start) ? { ...x, start: x.start + by } : after(x.start + x.dur) ? { ...x, dur: Math.max(0.3, x.dur + by) } : x)) };
-          s.anim = keepSound(before, made.rig ? retime(next, [made.id]) : next);
-        });
+      const now = () => useProjects.getState().projects[project.id]?.film?.scenes.find((s) => s.id === scene.id)?.anim;
+      const env = placeWithSet(project.environments.find((e) => e.id === doc.envId));
+      const groups = shotGroups(doc, todo);
+      // Photographed first, one after the other. The asking is then done for several shots side by side.
+      const views: (string | null)[] = [];
+      for (const [i, g] of groups.entries()) {
+        setBusy(`Looking at shot ${i + 1} of ${groups.length}`);
+        views.push(await viewAt(Math.min(...g.map((b) => b.start))));
       }
+      let next = 0;
+      let done = 0;
+      let full = "";
+      const work = async () => {
+        while (!stop.current && !full && next < groups.length) {
+          const i = next++;
+          const d = now();
+          if (!d) return;
+          // As it stands now: an earlier shot may have grown and pushed it along.
+          const ids = new Set(groups[i].map((b) => b.id));
+          const g = d.beats.filter((b) => ids.has(b.id)).sort((a, b) => a.start - b.start);
+          if (!g.length) continue;
+          setBusy(`Acting out ${groups.length === 1 ? "the shot" : `${groups.length} shots`}, ${done} done`);
+          const r = await writeShot(d, g, { aspect, env, show }, views[i]);
+          if (r.problem && /429|too many|slow down|limit|credit/i.test(r.problem)) return void (full = r.problem);
+          updateScene(project.id, scene.id, (s) => {
+            const before = s.anim;
+            if (r.offline) return void before.beats.forEach((b) => ids.has(b.id) && delete b.held);
+            // What waited for this shot keeps waiting for it, together with its cuts.
+            const end = (list: Beat[]) => Math.max(...list.filter((b) => !b.touches).map((b) => b.start + b.dur), 0);
+            const mine = before.beats.filter((b) => ids.has(b.id));
+            const was = end(mine);
+            const from = Math.min(...mine.map((b) => b.start));
+            // A planned time on another shot moved while this one was being written: it lands where its shot is now.
+            const slid = from - Math.min(...g.map((b) => b.start));
+            const made = r.beats.map((b) => ({ ...b, held: undefined, start: Math.max(0, b.start + slid) }));
+            const by = Math.round((end(made) - was) * 1000) / 1000;
+            const after = (t: number) => Math.abs(by) > 0.02 && t >= was - 0.06;
+            const out: AnimDoc = { ...before, beats: [...before.beats.filter((b) => !ids.has(b.id)).map((b) => (after(b.start) ? { ...b, start: b.start + by } : b)), ...made], shots: before.shots.map((x) => (after(x.start) ? { ...x, start: x.start + by } : after(x.start + x.dur) ? { ...x, dur: Math.max(0.3, x.dur + by) } : x)) };
+            const rigs = made.filter((b) => b.rig).map((b) => b.id);
+            s.anim = keepSound(before, rigs.length ? retime(out, rigs) : out);
+          });
+          done += 1;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, groups.length) }, work));
+      if (full) toast(`${full} The rest are still drawings. Press again to carry on.`, "error");
     } finally {
       show(null);
       setBusy("");

@@ -57,7 +57,7 @@ export const MOVES: Move[] = [
     words: { antic: "Weight shifts onto the back foot.", action: "Walks", settle: "The last step closes and the body rises over it.", force: "The back foot pushes; the hips lead." },
   }),
   move({
-    id: "run", label: "Run", group: "Travel", verbs: ["run", "sprint", "dash", "chase", "race", "flee", "rush", "jog"], gait: "run", keys: [k("antic", 0.8, "crouch", { amount: 0.6 })],
+    id: "run", label: "Run", group: "Travel", verbs: ["run", "dribble", "sprint", "dash", "chase", "race", "flee", "rush", "jog", "flash", "zip"], gait: "run", keys: [k("antic", 0.8, "crouch", { amount: 0.6 })],
     dur: 1.8, antic: 0.25, settle: 0.4, path: "straight", to: [5, 0, 0], driver: "hips",
     words: { antic: "Drops and leans back before going.", action: "Runs", settle: "Skids up, chest still carrying forward, then rocks back.", force: "Each foot drives off the ground." },
   }),
@@ -73,7 +73,7 @@ export const MOVES: Move[] = [
     words: { antic: "Sinks, arms swing back.", action: "Jumps", settle: "Lands toes first, sinks into a crouch, comes up.", force: "Both feet push off the ground." },
   }),
   move({
-    id: "leap", label: "Leap aside", group: "Travel", verbs: ["leap", "spring", "swing off", "push off"], airborne: true, impact: 1, sided: true, turnBy: 0.2, end: "present",
+    id: "leap", label: "Leap aside", group: "Travel", verbs: ["leap", "spring", "swing off", "push off", "swing forward", "swing from", "swing through", "sling"], airborne: true, impact: 1, sided: true, turnBy: 0.2, end: "present",
     keys: [k("antic", 0.8, "trunk-push"), k("action", 0.2, "launch"), k("action", 0.6, "split"), k("action", 0.87, "land-reach"), k("settle", 0.08, "contact"), k("settle", 0.29, "low", { byWeight: true }), k("settle", 0.53, "rise-tall"), k("settle", 0.8, "dip")],
     dur: 1.25, antic: 0.12, settle: 0.75, path: "arc", to: [1.4, 0, 0], height: 0.22, spacing: "constant", driver: "hips",
     words: { antic: "Hips swing away while the hands and feet hold on.", action: "Leaps clear", settle: "Lands one foot at a time, sinks, stretches tall and drops into a pose.", force: "One foot kicks off; the hips lead." },
@@ -149,6 +149,48 @@ export const MOVES: Move[] = [
     keys: [k("antic", 0.7, "crouch", { amount: 0.3 }), k("action", 0.6, "reach-low"), k("action", 1, "reach-low", { amount: 0.96 }), k("settle", 0.5, "crouch", { amount: 0.5 })],
     dur: 1.6, antic: 0.25, settle: 0.6,
     words: { antic: "Looks at it.", action: "Bends and takes it", settle: "Comes up with the legs.", force: "The knees bend; the back stays long." },
+  }),
+  move({
+    id: "guard", label: "Guard", group: "Body", verbs: ["guard", "defend", "block", "mark"], end: "guard",
+    keys: [k("antic", 0.8, "crouch", { amount: 0.6 }), k("action", 0.2, "guard"), k("action", 0.45, "guard-high"), k("action", 0.72, "guard"), k("action", 0.95, "guard-high", { amount: 0.9 })],
+    dur: 2, antic: 0.2, settle: 0.3, path: "none", spacing: "ease-in-out", driver: "hips",
+    words: { antic: "Drops low, eyes on the ball.", action: "Guards, arms out", settle: "Stays low, ready to go.", force: "Off the inside edge of the foot, hips level." },
+  }),
+  move({
+    id: "dunk", label: "Dunk", group: "Travel", verbs: ["dunk", "slam dunk", "slam the ball"], airborne: true, impact: 1.1,
+    keys: [k("antic", 0.75, "wind-up", { byWeight: true }), k("action", 0.34, "dunk-up", { amount: 0.8 }), k("action", 0.56, "dunk-up", { amount: 1.04 }), k("action", 0.72, "dunk-down"), k("action", 0.95, "reach"), k("settle", 0.28, "crouch", { byWeight: true }), k("settle", 0.65, "stretch", { amount: 0.14 })],
+    dur: 1.9, antic: 0.35, settle: 0.6, path: "arc", to: [2.4, 0, 0], height: 0.95, spacing: "constant", driver: "handR",
+    words: { antic: "Gathers the ball and sinks.", action: "Flies up and dunks", settle: "Lands, sinks deep and comes up.", force: "One long push off the floor into the hand." },
+  }),
+  move({
+    id: "swing", label: "Swing a racket", group: "Arms and head", region: "arms", verbs: ["swing", "serve", "smash the shuttlecock", "hit the shuttlecock", "bat the shuttlecock", "hit it back", "bat it", "return it", "lob", "play badminton", "play tennis", "rally"], end: "stand",
+    keys: [k("antic", 0.8, "swing-back"), k("action", 0.5, "swing-out", { amount: 1.06 }), k("action", 0.9, "swing-out", { amount: 0.8 })],
+    dur: 0.9, antic: 0.32, settle: 0.3, spacing: "snap-hold", driver: "handR",
+    words: { antic: "The racket drops behind the shoulder.", action: "Swings through", settle: "The arm carries on across the body.", force: "The hips open first and the wrist arrives last." },
+  }),
+  move({
+    id: "selfie", label: "Take a selfie", group: "Arms and head", region: "arms", verbs: ["take a selfie", "selfie", "film themselves", "hold up her phone", "hold up his phone", "hold up their phone", "hold up a phone", "hold up the phone"], end: "selfie",
+    keys: [k("antic", 0.8, "present", { amount: 0.4 }), k("action", 0.6, "selfie", { amount: 1.05 })],
+    dur: 1.8, antic: 0.25, settle: 0.4, driver: "handR",
+    words: { antic: "Lifts the phone.", action: "Holds the phone out and poses", settle: "Holds still for the picture.", force: "The arm goes out and the head tips in." },
+  }),
+  move({
+    id: "soar", label: "Fly", group: "Travel", verbs: ["soar", "fly", "zoom", "swoop"], airborne: true, end: "fly",
+    keys: [k("antic", 0.8, "wind-up"), k("action", 0.25, "fly", { amount: 0.9 }), k("action", 0.7, "fly", { amount: 1.05 })],
+    dur: 2, antic: 0.2, settle: 0.2, path: "straight", to: [6, 1.5, 0], spacing: "constant", driver: "handR",
+    words: { antic: "Coils.", action: "Flies, fist first", settle: "Holds the line of the body.", force: "The fist pulls the body behind it." },
+  }),
+  move({
+    id: "glide", label: "Fly, arms back", group: "Travel", verbs: ["glide", "fly on a beam", "jet along"], airborne: true, end: "glide",
+    keys: [k("antic", 0.8, "wind-up"), k("action", 0.12, "glide", { amount: 0.95 }), k("action", 0.7, "glide", { amount: 1.04 })],
+    dur: 2, antic: 0.2, settle: 0.2, path: "straight", to: [6, 0.5, 0], spacing: "constant", driver: "chest",
+    words: { antic: "Coils.", action: "Flies head first, arms along the body", settle: "Holds the line of the body.", force: "The chest leads and the legs trail." },
+  }),
+  move({
+    id: "hero-land", label: "Hero landing", group: "Travel", verbs: ["land like a hero", "crash down", "slam into the ground", "slam down", "land beside", "land next to", "land in front of", "jump down", "drop out of the sky"], impact: 1.6, end: "hero-land",
+    keys: [k("action", 0.4, "tuck", { amount: 0.8 }), k("action", 0.88, "reach"), k("settle", 0.1, "hero-land", { amount: 1.1 }), k("settle", 0.4, "hero-land", { amount: 0.95 })],
+    dur: 1.2, antic: 0.05, settle: 0.7, path: "straight", to: [0.8, -4, 0], spacing: "ease-in", driver: "hips",
+    words: { antic: "Falls out of the sky.", action: "Comes down", settle: "Hits on one knee and a fist, and holds it.", force: "The whole weight into the ground." },
   }),
   // One physical action each. The rig plays these (lib/beats/actions.ts), so they carry no key poses of their own.
   ...([

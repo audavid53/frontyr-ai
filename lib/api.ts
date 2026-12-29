@@ -1,4 +1,6 @@
 "use client";
+import { MODEL_HEADER } from "./ai-options";
+import { choice } from "./ai-choice";
 
 export class ApiError extends Error {
   constructor(
@@ -12,7 +14,7 @@ export class ApiError extends Error {
 export async function api<T>(url: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const res = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: body === undefined ? undefined : { "content-type": "application/json", ...(url.startsWith("/api/ai/") ? { [MODEL_HEADER]: choice().text } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   });

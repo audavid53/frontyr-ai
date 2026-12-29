@@ -50,6 +50,20 @@ export interface Take {
   videoUrl?: string;
 }
 
+/** One frame of the storyboard. */
+export interface Board {
+  /** The key spot it belongs to (its shot), or its own id when somebody added it. */
+  id: string;
+  /** Seconds of the scene. */
+  t: number;
+  note: string;
+  url?: string;
+  /** What the animatic looked like when it was drawn. */
+  key?: string;
+  /** Added by hand at a moment of its own. */
+  own?: boolean;
+}
+
 export interface FilmScene {
   id: string;
   name: string;
@@ -61,6 +75,7 @@ export interface FilmScene {
   anim: AnimDoc;
   /** What the script said when the scene was laid out (layoutKey). Missing = never laid out by the app. */
   laid?: string;
+  boards?: Board[];
   takes?: Take[];
   /** The take used for each stretch, by its first shot. Missing = the newest finished one. */
   picked?: Record<string, string>;

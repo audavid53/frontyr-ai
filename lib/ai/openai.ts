@@ -1,7 +1,9 @@
 import "server-only";
+import { headers } from "next/headers";
 import OpenAI, { toFile } from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import type { z } from "zod";
+import { FALLBACK_TEXT, isTextModel, MODEL_HEADER } from "@/lib/ai-options";
 import { env } from "@/lib/server/env";
 import { HttpError } from "@/lib/server/errors";
 
@@ -14,6 +16,17 @@ export function openai(): OpenAI {
 
 type ImageInput = { url: string }; // https:// or data: URL
 
+/** The model the person chose in the app, when it is one we offer. */
+async function chosen(): Promise<string | undefined> {
+  try {
+    const m = (await headers()).get(MODEL_HEADER);
+    return isTextModel(m) ? m : undefined;
+  } catch {
+    return undefined; // not inside a request
+  }
+}
+const noAccess = (e: unknown) => e instanceof OpenAI.APIError && (e.status === 404 || e.status === 403) && /model/i.test(e.message);
+
 /** Structured JSON from the Responses API, validated by a Zod schema. */
 export async function structured<T extends z.ZodType>(opts: {
   schema: T;
@@ -23,22 +36,26 @@ export async function structured<T extends z.ZodType>(opts: {
   images?: ImageInput[];
   fast?: boolean;
   model?: string;
-  effort?: "minimal" | "low" | "medium" | "high";
+  effort?: "low" | "medium" | "high";
   /** Per-attempt timeout and retries, for calls that must finish well inside the route's limit. */
   timeoutMs?: number;
   retries?: number;
 }): Promise<z.infer<T>> {
   const content: OpenAI.Responses.ResponseInputContent[] = [{ type: "input_text", text: opts.input }];
   for (const img of opts.images ?? []) content.push({ type: "input_image", image_url: img.url, detail: "auto" });
-  try {
-    const res = await openai().responses.parse({
-      model: opts.model ?? (opts.fast ? env.modelFast : env.modelReasoning),
+  const model = opts.fast ? (opts.model ?? env.modelFast) : ((await chosen()) ?? opts.model ?? env.modelReasoning);
+  const ask = (model: string) =>
+    openai().responses.parse({
+      model,
       instructions: opts.instructions,
       input: [{ role: "user", content }],
       reasoning: { effort: opts.effort ?? (opts.fast ? "low" : "medium") },
       text: { format: zodTextFormat(opts.schema, opts.name) },
       // Only what is set: the client rejects `timeout: undefined` instead of using its default.
     }, { ...(opts.timeoutMs !== undefined && { timeout: Math.round(opts.timeoutMs) }), ...(opts.retries !== undefined && { maxRetries: opts.retries }) });
+  try {
+    // An account that has not been given the newest model yet still gets an answer.
+    const res = await ask(model).catch((e) => (noAccess(e) && model !== FALLBACK_TEXT && !opts.fast ? ask(FALLBACK_TEXT) : Promise.reject(e)));
     if (!res.output_parsed) throw new HttpError(502, "The model returned no structured output.");
     return res.output_parsed as z.infer<T>;
   } catch (e) {

@@ -14,6 +14,7 @@ import { makeCharacter, newBeat } from "@/lib/film/film";
 import { PACE_INFO, PACES, type FilmScene, type StoryBeat, type StoryLine } from "@/lib/film/types";
 import { unwritten, writeFilm, writeScene, writeWaiting } from "@/lib/film/write";
 import { useProjects } from "@/lib/store";
+import { ModelPicker } from "./models";
 import type { Character, Project } from "@/lib/types";
 import { useMe } from "@/lib/use-me";
 import { cn, uid } from "@/lib/utils";
@@ -79,6 +80,7 @@ export function ScriptPage({ project, scene }: { project: Project; scene: FilmSc
           <h2 className="text-[26px] font-extrabold leading-tight tracking-tight text-[#16210c]">What is the film about?</h2>
           <div className="mt-4 rounded-[22px] bg-white p-3">
             <textarea aria-label="Your idea" value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={60_000} rows={7} disabled={!!busy} placeholder={"A courier races over rooftops with one hot soup. A pigeon wants it.\n\nA sentence is enough. You can also paste a whole story or script, of any length."} className="w-full resize-none bg-transparent px-1 text-base leading-relaxed outline-none placeholder:text-muted-foreground" />
+            <div className="mb-1 flex justify-end"><ModelPicker /></div>
             <Button variant="dark" size="lg" className="mt-1 w-full" disabled={!!busy} onClick={() => write(idea)}>
               {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Write the script"}
             </Button>

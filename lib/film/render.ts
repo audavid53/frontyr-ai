@@ -4,7 +4,7 @@ import type { AnimDoc, Shot } from "@/lib/beats/types";
 import type { Project } from "@/lib/types";
 import { MAX_CLIP_SECONDS } from "@/lib/video-options";
 import { mainPicture, sheetPicture } from "@/lib/world";
-import type { FilmScene, Take } from "./types";
+import type { Board, FilmScene, Take } from "./types";
 
 export interface Stretch {
   /** Its first shot, which names it. */
@@ -54,7 +54,7 @@ export interface Picture {
   url: string;
 }
 /** Who and where, as pictures. The order is the order the words name them in. */
-export function picturesFor(p: Pick<Project, "characters" | "environments" | "style">, doc: AnimDoc, x: Stretch): Picture[] {
+export function picturesFor(p: Pick<Project, "characters" | "environments" | "style">, doc: AnimDoc, x: Stretch, boards: Board[] = []): Picture[] {
   const seen = new Set([...x.shots.flatMap((s) => s.on), ...doc.beats.filter((b) => b.start < x.to && b.start + b.dur > x.from).map((b) => b.el)]);
   const people = doc.elements.filter((e) => e.kind === "character" && seen.has(e.id)).flatMap((e) => {
     const c = p.characters.find((k) => k.id === e.refId || k.name === e.name);
@@ -64,7 +64,8 @@ export function picturesFor(p: Pick<Project, "characters" | "environments" | "st
   const env = p.environments.find((e) => e.id === doc.envId);
   const place = env && mainPicture(env);
   const style = p.style.imageUrl ?? p.style.refUrl;
-  return [...people, ...(place ? [{ label: `the place, ${env.name}`, url: place }] : []), ...(style ? [{ label: "the drawing style", url: style }] : [])];
+  const drawn = boards.filter((b) => b.url && b.t >= x.from - 0.02 && b.t < x.to).sort((a, b) => a.t - b.t)[0];
+  return [...(drawn ? [{ label: `the finished look of the frame at ${Math.max(0, drawn.t - x.from).toFixed(1)} s: match its characters, place, light and style`, url: drawn.url! }] : []), ...people, ...(place ? [{ label: `the place, ${env.name}`, url: place }] : []), ...(style ? [{ label: "the drawing style", url: style }] : [])];
 }
 
 /** What a model is told about a stretch. `video`: the animatic itself goes along. */
