@@ -11,7 +11,7 @@ import { geminiImage, imageModels, nanoBanana, wavespeedImage } from "@/lib/serv
 export const maxDuration = 300;
 
 const Body = z.object({
-  kind: z.enum(["character", "environment", "style", "frame"]),
+  kind: z.enum(["character", "environment", "style", "frame", "board"]),
   title: z.string().max(120),
   prompt: z.string().min(4).max(4000),
   style: z.string().max(2000),
@@ -21,7 +21,7 @@ const Body = z.object({
   /** Regenerate from this image (image-to-image) instead of from text alone. */
   sourceUrl: z.string().max(12_000_000).optional(),
   /** More pictures after the source: character sheets, the place, the style. */
-  refs: z.array(z.string().max(500)).max(5).default([]),
+  refs: z.array(z.string().max(500)).max(8).default([]),
   /** auto: the cheapest configured model. "openai" and "free" are older names (GPT Image, auto). */
   provider: z.enum(["auto", "seedream", "nano-banana", "gpt-image", "openai", "free"]).default("auto"),
 });
@@ -33,6 +33,8 @@ const FRAMING = {
   environment: "Wide establishing concept frame of the empty set, eye-level camera, no characters, no text.",
   frame:
     "Picture 1 is a plain 3D block-out of the opening frame of a film shot. Draw over it to make the finished frame. Keep its camera, lens, perspective, horizon and framing, and every figure's place, size, pose and the way they face. In the block-out red marks a figure's front, green the sides and black the back: read the facing from those colours, then paint the real character over it, so no block shapes or marker colours remain. A figure seen from behind stays seen from behind. Replace plain set shapes with the real place. Fill the whole frame, no text, no borders, no extra people.",
+  board:
+    "Picture 1 is a still from a plain 3D animatic: one frame of a film, with simple round-limbed stand-ins in the characters' colours. Paint the finished frame over it. Keep its camera height, angle, lens, horizon and framing exactly, and keep every figure's place in the frame, size, pose, direction and what their hands and feet touch. Tell the figures apart by their colours, then paint the real character from their sheet over each one, with expressive faces and natural hands. Paint the real place over the plain set, where the set's things stand. Keep balls, rackets and other objects exactly where they are. Everything in the frame belongs to one finished film still in the style given: real light, depth and materials, and no trace of the stand-ins. Fill the whole frame. No text, no borders, no panels, no extra people.",
   style: "Style frame that captures the look of the film, no text.",
 };
 
@@ -77,7 +79,7 @@ export const POST = aiRoute(
     const prompt = `${frame}\nStyle: ${b.style}\nSubject: ${b.prompt}`;
     // Another view keeps who or where it is, not the picture's composition.
     const other = b.view && !["Front", "Wide view", "Look"].includes(b.view);
-    const redraw = b.kind === "frame" ? prompt : b.sourceUrl && other ? `The picture shows the ${b.kind === "environment" ? "place" : "person"}. Make a new picture of exactly the same ${b.kind === "environment" ? "place: same objects, materials, colours and distances" : "person: same face, hair, build, clothes, colours, materials and proportions"}.\n${prompt}` : b.sourceUrl ? `Redraw this image as: ${prompt}\nKeep the composition, identity and proportions of the source.` : prompt;
+    const redraw = b.kind === "frame" || b.kind === "board" ? prompt : b.sourceUrl && other ? `The picture shows the ${b.kind === "environment" ? "place" : "person"}. Make a new picture of exactly the same ${b.kind === "environment" ? "place: same objects, materials, colours and distances" : "person: same face, hair, build, clothes, colours, materials and proportions"}.\n${prompt}` : b.sourceUrl ? `Redraw this image as: ${prompt}\nKeep the composition, identity and proportions of the source.` : prompt;
     if (!model) {
       if (b.provider !== "auto" && b.provider !== "free") throw new HttpError(501, "That image model is not configured on this server.");
       return { offline: true, url: placeholderImage(b.title, b.sourceUrl ? "Regenerated (offline)" : b.view ? b.view : b.kind === "character" ? "Character sheet" : b.kind === "environment" ? "Concept frame" : "Style frame", b.title.length + (b.sourceUrl ? 2 : 0)) };

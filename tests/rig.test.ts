@@ -150,7 +150,7 @@ describe("physical actions from the AI", () => {
     expect(r.windup.head[1] - r.windup.hips[1]).toBeLessThan(0.46);
   });
   it("becomes a beat the rig plays", () => {
-    const one: BeatsAI["beats"][number] = { element: "a", move: "rig", rig: { air: true, windup: stance(0.28), action: null, end: stance(0.47), flip: null, fall: false, snap: 0.3, holdWindup: 2, holdAction: 0, touch: null }, drawings: 2, label: "Springs up", start: 0, anticipationSeconds: 0.3, actionSeconds: 0.5, settleSeconds: 0.4, anticipation: "", action: "", settle: "", endPose: null, path: { shape: "arc", to: { x: 3, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 0.5, driver: "hips", force: "", secondaryAmount: 0.6, secondary: "", intent: "neutral", feeling: 0, turn: null, catchBy: null, arc: 0, reading: "", speech: null, eyes: null, mouth: null, poses: null };
+    const one: BeatsAI["beats"][number] = { element: "a", move: "rig", rig: { air: true, windup: stance(0.28), action: null, end: stance(0.47), flip: null, fall: false, snap: 0.3, holdWindup: 2, holdAction: 0, touch: null }, drawings: 2, label: "Springs up", start: 0, anticipationSeconds: 0.3, actionSeconds: 0.5, settleSeconds: 0.4, anticipation: "", action: "", settle: "", endPose: null, path: { shape: "arc", to: { x: 3, y: 0, z: 0 }, height: 1, bend: 0 }, spacing: "ease-in-out", weight: 0.5, driver: "hips", force: "", secondaryAmount: 0.6, secondary: "", intent: "neutral", feeling: 0, turn: null, catchBy: null, touches: null, arc: 0, reading: "", speech: null, eyes: null, mouth: null, poses: null };
     const [b] = mapBeats({ beats: [one] }, [makeElement({ id: "a", kind: "character", name: "Mia" })], "springs up");
     expect(b.rig?.air).toBe(true);
     expect(b.on).toBe(2);

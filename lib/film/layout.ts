@@ -4,16 +4,21 @@
 import { castFor } from "@/lib/beats/cast";
 import { actOut, elementFromCharacter, readBeats, sayFor } from "@/lib/beats/direct";
 import { compose } from "@/lib/beats/compose";
+import { keepApart, onFloor, playBall, playShuttle } from "@/lib/beats/contacts";
 import { bodyAt, centreAt, compile } from "@/lib/beats/engine";
-import { makeBeat } from "@/lib/beats/make";
+import { makeBeat, makeElement } from "@/lib/beats/make";
+import { RACKET } from "@/lib/beats/props";
 import { moveOf } from "@/lib/beats/moves";
 import { cueFromBeat, directShots, readShotNote, type Cue, type Pace as CameraPace } from "@/lib/beats/shot-plan";
 import { docEnd, emptyDoc, onStage, type AnimDoc, type AnimElement, type AudioClip, type Beat, type Shot } from "@/lib/beats/types";
 import { ASPECTS, type Project, type Vec3 } from "@/lib/types";
 import { clamp, uid } from "@/lib/utils";
+import { sizeOf, spotsOf, type Piece } from "@/lib/world/kit";
+import { placeWithSet } from "@/lib/world/look";
 import { soundWords } from "./apply";
 import { layoutKey } from "./film";
 import { foleyFor, groundOf, placeSound, soundClip, soundsOf } from "./sounds";
+import { standAt } from "./staging";
 import type { FilmScene, Pace, StoryBeat } from "./types";
 
 const r = (n: number) => Math.round(n * 1000) / 1000;
@@ -83,8 +88,18 @@ function comeIn(b: Beat, right: boolean): Beat {
   return { ...b, dur: r(b.dur * Math.max(1, 5.4 / far)), turn: undefined, path: { ...b.path, shape: "straight", to: [right ? 5.4 : -5.4, 0, 0] } };
 }
 
+/** "Ama and Dayo take a selfie": everybody named does it, the second a breath later than the first. */
+function asWell(doc: AnimDoc, action: string, made: Beat[]): Beat[] {
+  const people = doc.elements.filter((e) => e.kind === "character");
+  const any = people.map((e) => e.name.replace(/[^\p{L}\p{N} ]/gu, ".")).join("|");
+  const list = action.match(new RegExp(`(?:\\b(?:${any})\\b(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+))+\\b(?:${any})\\b`, "iu"))?.[0];
+  if (!list) return [];
+  const all = people.filter((e) => new RegExp(`\\b${e.name.replace(/[^\p{L}\p{N} ]/gu, ".")}\\b`, "iu").test(list));
+  const own = made.filter((b) => all.some((e) => e.id === b.el) && !b.rig?.touch);
+  return all.filter((e) => !made.some((b) => b.el === e.id)).flatMap((e, i) => own.filter((b) => b.el === own[0].el).map((b) => ({ ...structuredClone(b), id: uid("b"), el: e.id, start: r(b.start + 0.12 * (i + 1)) })));
+}
 /** The beats of the script, one after the other, put on the timeline of `doc`. */
-function perform(doc: AnimDoc, scene: FilmScene): { beats: Beat[]; audio: AudioClip[]; cues: Cue[]; unread: number } {
+function perform(doc: AnimDoc, scene: FilmScene, pieces: Piece[]): { beats: Beat[]; audio: AudioClip[]; cues: Cue[]; unread: number } {
   const elOf = (id: string) => doc.elements.find((e) => e.refId === id)?.id;
   const lead = doc.elements.find((e) => e.kind === "character")!.id;
   const audio: AudioClip[] = [];
@@ -97,7 +112,7 @@ function perform(doc: AnimDoc, scene: FilmScene): { beats: Beat[]; audio: AudioC
     let end = t;
     let made: Beat[] = [];
     if (s.action.trim()) {
-      const read = readBeats(s.action, doc, who, t);
+      const read = readBeats(s.action, doc, who, t).map((b) => overTheWall(doc, b, pieces));
       if (!read.length) unread++;
       made = (read.length ? actOut(doc, read) : [waitFor(who, s, t)]).map((b) => ({ ...b, held: true, from: s.id }));
       if (ENTERS.test(s.action.toLowerCase())) made = made.map((b) => (/^(?:walk|run|sneak)$/.test(b.move) && b.el !== lead ? comeIn(b, doc.elements.find((e) => e.id === b.el)!.facing > 0) : b));
@@ -107,6 +122,7 @@ function perform(doc: AnimDoc, scene: FilmScene): { beats: Beat[]; audio: AudioC
           // Only a first appearance is an entrance.
           if (came && !doc.beats.some((b) => b.el === e.id)) e.enters = came.id;
         }
+      made = [...made, ...asWell(doc, s.action, made)];
       doc.beats.push(...made);
       end = Math.max(...made.map((b) => b.start + b.dur));
     }
@@ -137,7 +153,7 @@ function perform(doc: AnimDoc, scene: FilmScene): { beats: Beat[]; audio: AudioC
 }
 
 /** Moves the things of the story, or everybody but the lead, to where the action is when they first matter. */
-function meet(what: AnimElement["kind"], doc: AnimDoc, beats: Beat[], scene: FilmScene, old: AnimDoc): void {
+function meet(what: AnimElement["kind"], doc: AnimDoc, beats: Beat[], scene: FilmScene, old: AnimDoc, placed: Set<string>): void {
   const c = compile({ ...doc, beats });
   const lead = doc.elements.find((e) => e.kind === "character")!;
   const moved = new Map<string, Vec3>();
@@ -147,7 +163,7 @@ function meet(what: AnimElement["kind"], doc: AnimDoc, beats: Beat[], scene: Fil
     return { root: [b.root[0] + d[0], b.root[1], b.root[2] + d[2]] as Vec3, yaw: b.yaw };
   };
   for (const e of doc.elements) {
-    if (what !== "character" || e.kind !== "character" || e.id === lead.id) continue;
+    if (what !== "character" || e.kind !== "character" || e.id === lead.id || placed.has(e.id)) continue;
     const t = beats.find((b) => b.el === e.id)?.start ?? 0;
     const at = stand(lead.id, t).root;
     const d: Vec3 = [at[0] - lead.pos[0], 0, at[2] - lead.pos[2]];
@@ -174,6 +190,40 @@ function meet(what: AnimElement["kind"], doc: AnimDoc, beats: Beat[], scene: Fil
   }
 }
 
+/** Somebody whose first action is to land has not been there before: they come out of the sky. */
+function fromTheSky(doc: AnimDoc): void {
+  for (const e of doc.elements) {
+    const first = e.kind === "character" ? doc.beats.filter((b) => b.el === e.id && moveOf(b.move).region !== "voice").sort((a, b) => a.start - b.start)[0] : undefined;
+    if (first?.move !== "hero-land" || first.start < 0.6) continue;
+    e.pos = [e.pos[0], 4, e.pos[2]];
+    e.enters = first.id;
+    first.path = { ...first.path, to: [0, -4, 0] };
+  }
+}
+
+/** A jump over a wall that belongs to the place goes across it, high enough. */
+function overTheWall(doc: AnimDoc, b: Beat, pieces: Piece[]): Beat {
+  const e = doc.elements.find((x) => x.id === b.el);
+  if (!e || !/^(?:jump|leap)$/.test(b.move) || !/\bover (?:a|the)\b.*\bwall\b/i.test(b.text)) return b;
+  const near = (p: Piece) => Math.hypot(...spotsOf(p)[0].at.map((v, i) => v - e.pos[i]));
+  const wall = pieces.filter((p) => p.kind === "wall").sort((x, y) => near(x) - near(y))[0];
+  if (!wall || near(wall) > 1.5) return b;
+  const a = (wall.facing * Math.PI) / 180;
+  const far = sizeOf(wall)[2] + 2.4;
+  e.facing = wall.facing;
+  return { ...b, path: { ...b.path, shape: "arc", to: [r(Math.sin(a) * far), 0, r(Math.cos(a) * far)], height: r(Math.max(b.path.height, sizeOf(wall)[1] + 0.5)) }, turn: wall.facing };
+}
+/** A fall is framed for its landing, not for the empty sky it starts in. */
+function forLandings(doc: AnimDoc, aspect: number): void {
+  const c = compile(doc);
+  doc.shots = doc.shots.map((s) => {
+    const falls = doc.beats.some((b) => b.move === "hero-land" && b.path.to[1] < -1 && s.on.includes(b.el) && b.start < s.start + s.dur && b.start + b.dur > s.start);
+    if (!falls) return s;
+    const still: Shot = { ...s, size: "wide", rule: s.rule === "two-shot" ? s.rule : "thirds", follow: 0, move: undefined };
+    return { ...still, camera: compose(c, still, aspect) };
+  });
+}
+
 export interface Laid {
   doc: AnimDoc;
   /** Actions no move was found for. They are held as they are written. */
@@ -182,7 +232,7 @@ export interface Laid {
 
 export function layOutScene(p: Project, scene: FilmScene): Laid {
   const old = scene.anim ?? emptyDoc();
-  const env = p.environments.find((e) => e.id === scene.place);
+  const env = placeWithSet(p.environments.find((e) => e.id === scene.place));
   const place = env ? `${env.name} ${env.description} ${env.timeOfDay ?? ""}` : scene.name;
   const ground = groundOf(place) ?? "";
   const cast = castOf(p, scene, old);
@@ -190,20 +240,35 @@ export function layOutScene(p: Project, scene: FilmScene): Laid {
   const words = scene.beats.map((b) => b.action).join(". ");
   const doc: AnimDoc = { ...emptyDoc(), style: old.style, references: old.references, envId: env?.id, sky: env?.skyColor ?? old.sky, floor: env?.floorColor ?? old.floor, elements: cast.length || !scene.beats.length ? cast : castFor(words, { elements: [] }).filter((e) => e.kind === "character") };
   if (!doc.elements.length) return { doc: { ...doc, elements: old.elements }, unread: 0 };
+  const pieces = env?.pieces ?? [];
+  // What belongs to the place is there already.
   // Things the story uses. What the person put on stage themselves stays there.
-  const things = castFor(words, doc).filter((e) => e.kind === "prop");
+  const inPlace = new RegExp(`^(?:${["wall", "post", ...pieces.map((x) => x.kind)].join("|")}|seat|court)$`, "i");
+  const things = castFor(words, doc).filter((e) => e.kind === "prop" && !(pieces.length && inPlace.test(e.name)));
   const own = old.elements.filter((e) => e.kind === "prop" && !things.some((x) => x.name === e.name));
   doc.elements.push(...things.map((e) => old.elements.find((x) => x.kind === "prop" && x.name === e.name) ?? e), ...own);
+  // Whoever hits the shuttlecock has a racket.
+  if (things.some((e) => /shuttlecock|birdie/i.test(e.name)) && !doc.elements.some((e) => /racket/i.test(e.name))) {
+    const id = scene.beats.find((b) => /shuttlecock|birdie/i.test(b.action))?.who[0];
+    const el = doc.elements.find((e) => e.refId === id);
+    if (el) doc.elements.push(makeElement({ ...RACKET, id: uid("el"), attach: { to: el.id, ball: "handR" } }));
+  }
   for (const e of doc.elements) if (e.attach && !doc.elements.some((x) => x.id === e.attach!.to)) e.attach = undefined;
+
+  const placed = standAt(doc.elements, scene.beats, pieces);
 
   // Now that it is known who is where when, the things and then the others wait where the story gets to them, not where it
   // began. One after the other: a jump over a crate only ends where it should once the crate is in its place.
   for (const what of ["prop", "character"] as const) {
-    const { beats } = perform(doc, scene);
-    if (beats.length && doc.elements.some((e) => e.kind === what)) meet(what, doc, beats, scene, old);
+    const { beats } = perform(doc, scene, pieces);
+    if (beats.length && doc.elements.some((e) => e.kind === what)) meet(what, doc, beats, scene, old, placed);
     doc.beats = [];
   }
-  const { unread, audio, cues } = perform(doc, scene);
+  const { unread, audio, cues } = perform(doc, scene, pieces);
+  // A ball that is dribbled or thrown has its own life, and nobody walks through anybody.
+  fromTheSky(doc);
+  const played = onFloor({ ...doc, beats: [] }, playShuttle({ ...doc, beats: [] }, playBall({ ...doc, beats: [] }, doc.beats, pieces)));
+  doc.beats = keepApart({ ...doc, beats: [] }, played);
 
   // What is heard: the script's own words for it, timed by the action they belong to.
   const c = compile(doc);
@@ -234,6 +299,7 @@ export function layOutScene(p: Project, scene: FilmScene): Laid {
   if (doc.beats.length) {
     const plan = directShots(doc, 0, total, { aspect: aspectOf(p), pace: CAMERA_PACE[scene.pace], opens: opensNew(p, scene), cues });
     doc.shots = numbered(together(doc, plan.shots.map((s) => ({ ...s, why: plan.why[s.id] })), aspectOf(p)));
+    forLandings(doc, aspectOf(p));
   }
   return { doc, unread };
 }

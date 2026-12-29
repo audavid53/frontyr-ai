@@ -15,7 +15,7 @@ const unit = (a: Vec3): Vec3 => {
   const l = Math.hypot(...a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
-const mixCam = (a: CameraSetup, b: CameraSetup, k: number): CameraSetup => ({ pos: add(a.pos, sub(b.pos, a.pos), k), target: add(a.target, sub(b.target, a.target), k), fov: a.fov + (b.fov - a.fov) * k });
+const mixCam = (a: CameraSetup, b: CameraSetup, k: number): CameraSetup => ({ pos: add(a.pos, sub(b.pos, a.pos), k), target: add(a.target, sub(b.target, a.target), k), fov: a.fov + (b.fov - a.fov) * k, ...(a.roll || b.roll ? { roll: (a.roll ?? 0) + ((b.roll ?? 0) - (a.roll ?? 0)) * k } : {}) });
 
 export const COMPOSITION_INFO: Record<Composition, { label: string; blurb: string }> = {
   thirds: { label: "Rule of thirds", blurb: "The subject on a third, with space on the side they look or move to." },

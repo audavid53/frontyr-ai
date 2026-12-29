@@ -8,7 +8,7 @@
 //   3. The balls are then pulled apart in time: the driver leads and the others arrive later, link by link.
 //   4. Speed stretches a ball along its travel, a hit squashes it, and its volume stays the same.
 import type { Vec3 } from "@/lib/types";
-import { BALLS, STYLES, type AnimDoc, type AnimElement, type Attach, type Ball, type Beat, type BodyKey, type End, type FreeMotion, type Intent, type Joint, type RigBall, type Shoulder, type Spacing, JOINTS } from "./types";
+import { BALLS, STYLES, type AnimDoc, type AnimElement, type Attach, type Ball, type Beat, type BodyKey, type End, type FreeMotion, type Intent, type Joint, type RigBall, type Shoulder, type Spacing, type Touch, JOINTS } from "./types";
 import { mirror, mix, mixShoulder, poseOf, POSES, type Pose } from "./poses";
 import { moveOf, type Move, type Phase } from "./moves";
 import { arcThrough, bow, bowSpans } from "./arcs";
@@ -287,6 +287,8 @@ interface PropSegment {
   at?: (local: number) => { p: Vec3; spin: number };
   /** When it was thrown or struck: nobody can catch it before. */
   loose?: number;
+  /** Set while somebody has it and it still has a path of its own (contacts). */
+  held?: Attach;
 }
 interface PropTrack {
   kind: "prop";
@@ -1036,7 +1038,36 @@ function compileCharacter(c: Compiled, el: AnimElement, before: Compiled | null)
     segs.push({ t0: b.start, t1: b.start + ph.dur, beat: b, at: bodySegment(b, from, el, style.exaggerate, keys), lag: lags(b, overlap) });
     if (m.impact) impacts.push({ t: b.start + ph.antic + ph.action, strength: m.impact * (0.6 + 0.6 * b.weight) });
   }
+  for (const b of doc.beats) for (const o of dribbles(doc, b, el)) overlays.push(o);
   return { kind: "character", el, segs, overlays, added, impacts };
+}
+
+/** A hand that keeps sending a ball to the floor pumps with it, whatever the legs do: down after the touch, up again to meet it. */
+function dribbles(doc: AnimDoc, b: Beat, el: AnimElement): Overlay[] {
+  const list = b.touches && [...b.touches].sort((x, y) => x.t - y.t);
+  if (!list) return [];
+  const out: Overlay[] = [];
+  for (const hand of ["handL", "handR"] as const) {
+    const mine = (x: Touch | undefined) => !!x && x.at !== "floor" && "el" in x.at && x.at.el === el.id && (x.at.ball ?? "handR") === hand && !!x.under;
+    const at = list.flatMap((x, i) => (mine(x) && (list[i + 1]?.at === "floor" || list[i - 1]?.at === "floor") ? [x.t] : []));
+    if (at.length < 2) continue;
+    const side = hand === "handL" ? 1 : -1;
+    const [t0, t1] = [at[0] - 0.25, at.at(-1)! + 0.2];
+    out.push({
+      t0: b.start + t0, t1: b.start + t1, beat: b, region: "arms",
+      at: (raw) => {
+        const t = raw + t0;
+        let i = 0;
+        while (i < at.length - 2 && t >= at[i + 1]) i++;
+        // Highest just before the ball comes, pushed through in the first third of the way down.
+        const u = clamp((t - at[i]) / Math.max(0.05, at[i + 1] - at[i]), 0, 1);
+        const push = u < 0.34 ? smooth(u / 0.34) : 1 - smooth((u - 0.34) / 0.66);
+        return { balls: { [hand]: [side * 0.2, -0.2 - 0.13 * push, 0.24] }, look: [0, 0], rig: NO_RIG };
+      },
+      weight: (t) => Math.min(smooth(t / 0.2), smooth((t1 - t0 - t) / 0.18)),
+    });
+  }
+  return out;
 }
 
 /** Where a held prop sits: resting on top of the ball that holds it. */
@@ -1067,6 +1098,10 @@ function compileProp(c: Compiled, el: AnimElement): PropTrack {
       touchProp(c, el, b, track);
       continue;
     }
+    if (b.touches?.length) {
+      followTouches(c, el, b, track);
+      continue;
+    }
     const ph = phases(b);
     const from = propAt(c, el.id, b.start);
     const land = b.start + ph.antic + ph.action;
@@ -1094,6 +1129,109 @@ function compileProp(c: Compiled, el: AnimElement): PropTrack {
 }
 const GRAVITY = 9.81;
 const STEP = 1 / 60;
+/** An object nobody holds: gravity, the floor and friction until it lies still. Adds its way to `pts`, a point every STEP. */
+function letGo(pts: { p: Vec3; spin: number }[], v: Vec3, floor: number, round: boolean, roll: (p: Vec3, q: Vec3) => number, hit: (i: number, strength: number) => void): void {
+  let { p, spin } = pts.at(-1)!;
+  for (let i = 0; i < 480 && (Math.hypot(...v) > 0.04 || p[1] > floor + 0.01); i++) {
+    v = [v[0], v[1] - GRAVITY * STEP, v[2]];
+    let q = add(p, v, STEP);
+    if (q[1] < floor) {
+      const hard = v[1] < -0.5;
+      const keep = round ? (hard ? 0.86 : 1 - 0.7 * STEP) : hard ? 0.5 : Math.max(0, 1 - (0.5 * GRAVITY * STEP) / Math.max(0.01, Math.hypot(v[0], v[2])));
+      v = [v[0] * keep, hard ? -v[1] * (round ? 0.55 : 0.15) : 0, v[2] * keep];
+      if (hard) hit(i, Math.min(0.8, -v[1] * 0.12 + 0.2));
+      q = [q[0], floor, q[2]];
+    }
+    spin += roll(q, p);
+    p = q;
+    pts.push({ p, spin });
+  }
+}
+
+/** Where a contact puts the middle of the object at a moment. The floor is worked out from the contacts either side of it. */
+function touchAt(c: Compiled, el: AnimElement, x: Exclude<Touch["at"], "floor">, how: Touch, t: number): Vec3 {
+  if ("p" in x) return x.p;
+  const h = c.tracks.get(x.el);
+  if (h?.kind !== "character") return heldAt(c, { to: x.el, ball: "handR" }, el, t);
+  const ball = x.ball ?? "handR";
+  const p = ballAt(c, x.el, ball, t);
+  if (how.past) {
+    const d = sub(p, ballAt(c, x.el, "chest", t));
+    return add(p, d, how.past / (Math.hypot(...d) || 1));
+  }
+  const H = h.el.height;
+  if (ball === "head") return add(p, [0, 0.11 * H + el.size[1] * 0.4, 0]);
+  if (how.under) return add(p, [0, -0.04 * H - el.size[1] / 2, 0]);
+  return heldAt(c, { to: x.el, ball }, el, t);
+}
+
+/** An object that goes from contact to contact. Between two it flies on the arc that takes it there in time. */
+function followTouches(c: Compiled, el: AnimElement, b: Beat, track: PropTrack): void {
+  const r = el.size[1] / 2;
+  const list = [...b.touches!].sort((x, y) => x.t - y.t);
+  const from = propAt(c, el.id, b.start);
+  const solid = (i: number, way: 1 | -1): { p: Vec3; t: number } | undefined => {
+    for (let j = i + way; j >= 0 && j < list.length; j += way) {
+      const x = list[j];
+      const t = b.start + x.t + (way < 0 ? (x.hold ?? 0) : 0);
+      if (x.at !== "floor") return { p: touchAt(c, el, x.at, x, t), t };
+    }
+    return way < 0 ? { p: from.p, t: b.start } : undefined;
+  };
+  const where = (i: number, t: number): Vec3 => {
+    const x = list[i];
+    if (x.at !== "floor") return touchAt(c, el, x.at, x, t);
+    // Straight under its way, nearer to where it goes the later it comes down.
+    const [a, z] = [solid(i, -1)!, solid(i, 1)];
+    const q = z ? lerp3(a.p, z.p, clamp((b.start + x.t - a.t) / Math.max(0.01, z.t - a.t), 0, 1)) : a.p;
+    return [q[0], r, q[2]];
+  };
+  let spin = from.spin;
+  let at = { p: from.p, t: b.start };
+  let v: Vec3 = [0, 0, 0];
+  const turn = el.shape === "sphere" ? 9 : 0;
+  list.forEach((x, i) => {
+    const t1 = b.start + x.t;
+    const to = where(i, t1);
+    const a = at;
+    const T = t1 - a.t;
+    if (T > 0.004 && (i > 0 || dist(a.p, to) > 0.02)) {
+      const s0 = spin;
+      track.segs.push({ t0: a.t, t1, beat: b, at: (s) => ({ p: add(lerp3(a.p, to, s / T), [0, 0.5 * GRAVITY * s * (T - s), 0]), spin: s0 + s * turn }) });
+      spin += T * turn;
+      v = [(to[0] - a.p[0]) / T, (to[1] - a.p[1]) / T - 0.5 * GRAVITY * T, (to[2] - a.p[2]) / T];
+    }
+    if (x.at === "floor") track.impacts.push({ t: t1, strength: clamp(-v[1] * 0.08, 0.1, 0.6) });
+    const t2 = t1 + (x.hold ?? 0);
+    if (x.hold) {
+      const s0 = spin;
+      track.segs.push({ t0: t1, t1: t2, beat: b, held: x.at !== "floor" && "el" in x.at ? { to: x.at.el, ball: x.at.ball ?? "handR" } : undefined, at: (s) => ({ p: where(i, t1 + s), spin: s0 }) });
+      v = [0, 0, 0];
+    }
+    at = { p: where(i, t2), t: t2 };
+  });
+  const end = list.at(-1)!;
+  // Still in somebody's hands when the beat is over: it stays there.
+  if (end.hold && end.at !== "floor" && "el" in end.at) {
+    const [x, t0] = [end.at, b.start + end.t];
+    const s0 = spin;
+    track.segs.push({ t0, t1: 1e9, beat: b, held: { to: x.el, ball: x.ball ?? "handR" }, at: (s) => ({ p: touchAt(c, el, x, end, t0 + s), spin: s0 }) });
+    return;
+  }
+  const round = el.shape === "sphere";
+  const out: Vec3 = end.at === "floor" ? [v[0] * 0.8, -v[1] * (round ? 0.6 : 0.15), v[2] * 0.8] : [v[0] * 0.12, Math.min(0, v[1]) * 0.4, v[2] * 0.12];
+  const pts = [{ p: at.p, spin }];
+  const roll = (p: Vec3, q: Vec3) => (round ? (Math.hypot(p[0] - q[0], p[2] - q[2]) / Math.max(0.05, r)) * (p[0] < q[0] ? -1 : 1) : 0);
+  letGo(pts, out, r, round, roll, (i, strength) => track.impacts.push({ t: at.t + i * STEP, strength }));
+  track.segs.push({
+    t0: at.t, t1: at.t + (pts.length - 1) * STEP, beat: b,
+    at: (x) => {
+      const u = clamp(x / STEP, 0, pts.length - 1);
+      const i = Math.max(0, Math.min(pts.length - 2, Math.floor(u)));
+      return pts.length < 2 ? pts[0] : { p: lerp3(pts[i].p, pts[i + 1].p, u - i), spin: pts[i].spin + (pts[i + 1].spin - pts[i].spin) * (u - i) };
+    },
+  });
+}
 /** An object while a rig beat has it: carried, struck, pushed or caught by the solver, then left to gravity, the floor and friction. */
 function touchProp(c: Compiled, el: AnimElement, b: Beat, track: PropTrack): void {
   const solved = c.rigs.get(b.id);
@@ -1136,23 +1274,8 @@ function touchProp(c: Compiled, el: AnimElement, b: Beat, track: PropTrack): voi
     if (i) spin += roll(p, pts[i - 1].p);
     pts.push({ p, spin });
   }
-  let v = sub(pts[n].p, pts[Math.max(0, n - 2)].p).map((x) => x / (2 * STEP)) as Vec3;
-  let p = pts[n].p;
-  const floor = o.root[1] + r;
-  for (let i = 0; i < 480 && (Math.hypot(...v) > 0.04 || p[1] > floor + 0.01); i++) {
-    v = [v[0], v[1] - GRAVITY * STEP, v[2]];
-    let q = add(p, v, STEP);
-    if (q[1] < floor) {
-      const hard = v[1] < -0.5;
-      const keep = round ? (hard ? 0.86 : 1 - 0.7 * STEP) : hard ? 0.5 : Math.max(0, 1 - (0.5 * GRAVITY * STEP) / Math.max(0.01, Math.hypot(v[0], v[2])));
-      v = [v[0] * keep, hard ? -v[1] * (round ? 0.55 : 0.15) : 0, v[2] * keep];
-      if (hard) track.impacts.push({ t: b.start + (n + i) * STEP, strength: Math.min(0.8, -v[1] * 0.12 + 0.2) });
-      q = [q[0], floor, q[2]];
-    }
-    spin += roll(q, p);
-    p = q;
-    pts.push({ p, spin });
-  }
+  const v = sub(pts[n].p, pts[Math.max(0, n - 2)].p).map((x) => x / (2 * STEP)) as Vec3;
+  letGo(pts, v, o.root[1] + r, round, roll, (i, strength) => track.impacts.push({ t: b.start + (n + i) * STEP, strength }));
   track.segs.push({
     t0: b.start, t1: b.start + (pts.length - 1) * STEP, beat: b, loose: solved.release === undefined ? undefined : moment(solved.release),
     at: (x) => {
@@ -1384,7 +1507,7 @@ export function propAt(c: Compiled, id: string, t: number): { p: Vec3; spin: num
   for (const s of tr.segs) if (s.t0 <= t) seg = s;
   if (seg.attach) return { p: heldAt(c, seg.attach, tr.el, t), spin: 0, squash: 1, held: true };
   const s = seg.at!(clamp(t - seg.t0, 0, seg.t1 - seg.t0));
-  return { ...s, squash: clamp(1 - ring(tr.impacts, t) * 0.3 * STYLES[c.doc.style].squash, 0.55, 1.35), held: false };
+  return { ...s, squash: clamp(1 - ring(tr.impacts, t) * 0.3 * STYLES[c.doc.style].squash, 0.55, 1.35), held: !!seg.held };
 }
 
 /** The middle of anything, for cameras and labels. */

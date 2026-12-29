@@ -1,6 +1,6 @@
 // World cards: the views each card can hold, and the text a card starts with when no AI key is set.
-import type { Character, Environment, Project, WorldImage } from "./types";
-import { uid } from "./utils";
+import type { Character, Environment, Project, WorldImage } from "../types";
+import { uid } from "../utils";
 
 export const CHARACTER_VIEWS = ["Front", "Sheet", "Side", "Back", "Expressions", "Props"] as const;
 export const PLACE_VIEWS = ["Wide view", "Reverse angle", "From above", "Details"] as const;

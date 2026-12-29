@@ -14,7 +14,7 @@ export const maxDuration = 300;
 const Body = z.object({
   idea: z.string().trim().min(8, "Tell us a little more about the idea.").max(4000),
   type: z.enum(["story", "skit", "educational"]),
-  aspect: z.enum(["9:16", "16:9", "1:1", "4:5", "2.39:1"]),
+  aspect: z.enum(["9:16", "16:9", "1:1", "4:5", "4:3", "2.39:1"]),
   seconds: z.number().int().min(15).max(180),
   /** Educational: what the viewer should be able to do afterwards. */
   goal: z.string().trim().max(500).optional(),

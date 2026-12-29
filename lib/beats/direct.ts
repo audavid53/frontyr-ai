@@ -229,6 +229,8 @@ const INTENT_WORDS: [Intent, RegExp][] = [
 const forms = (v: string) => {
   const [first, ...rest] = v.split(" ");
   const tail = rest.length ? `\\s+${rest.join("\\s+")}` : "";
+  // "flies" comes from "fly", but "plays" from "play".
+  if (/[^aeiou]y$/.test(first)) return `\\b(?:${first}(?:ing)?|${first.slice(0, -1)}(?:ies|ied))\\b${tail}`;
   const e = first.endsWith("e") ? first.slice(0, -1) : first;
   return `\\b(?:${first}(?:s|es)?|${e}(?:ing|ed)|${first}${first.at(-1)}(?:ing|ed))\\b${tail}`;
 };
@@ -239,6 +241,8 @@ function readVerb(text: string, prop: boolean) {
 }
 function verbIn(text: string, prop: boolean) {
   let best: { id: string; at: number } | null = null;
+  // A foot that throws up dust throws nothing.
+  text = text.replace(/\bthrow(?:s|ing)? up\b/gi, (m) => "-".repeat(m.length));
   for (const { m, re } of VERBS) {
     if ((m.region === "prop") !== prop) continue;
     const at = text.search(re);
@@ -314,6 +318,12 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
       }
       continue;
     }
+    if (id === "dunk" && last?.move === "jump" && last.el === who) {
+      // "Jumps and dunks" is one leap.
+      Object.assign(last, { ...makeBeat(who, "dunk", last.start), id: last.id, text: `${last.text} and ${raw}`, label: `${last.text} and ${raw}`.slice(0, 40), action: `${last.text} and ${raw}.`, intent: last.intent });
+      free.set(who, last.start + last.dur);
+      continue;
+    }
     if (id === "fall" && last?.move === "fall" && last.el === who) {
       // "Trips and falls" is one fall.
       last.text += ` and ${raw}`;
@@ -337,6 +347,8 @@ export function readBeats(text: string, doc: Pick<AnimDoc, "elements">, el: stri
       const dir: Vec3 = /\bleft\b/.test(c) ? [-1, 0, 0] : /\b(?:back(?:wards?)?|away)\b/.test(c) ? [0, 0, -1] : /\b(?:forwards?|towards? (?:us|the camera))\b/.test(c) ? [0, 0, 1] : /\bright\b/.test(c) || m.to[1] || !last || last.el !== who || Math.hypot(last.path.to[0], last.path.to[2]) < 0.2 ? (m.to.map((v) => v / Math.hypot(...m.to)) as Vec3) : ([last.path.to[0], 0, last.path.to[2]].map((v) => v / Math.hypot(last!.path.to[0], last!.path.to[2])) as Vec3);
       b.path.to = dir.map((v) => round(v * far)) as Vec3;
     }
+    // Flying past is level; only words that say so take somebody up.
+    if ((id === "soar" || id === "glide") && !/\b(?:up|high|sky|off)\b/.test(c)) b.path.to[1] = 0;
     if (m.airborne && /\b(?:high|huge|big)\b/.test(c)) b.path.height = round(b.path.height * 1.7);
     if (lands) b.settle.pose = lands === "pose" || lands === "proud" ? "present" : lands;
     if (m.id === "turn") b.turn = /\bleft\b/.test(c) ? -90 : /\bright\b/.test(c) ? 90 : (actor?.facing ?? 0) + 180;

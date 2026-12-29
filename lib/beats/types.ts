@@ -29,6 +29,23 @@ export interface Attach {
   ball: Ball;
 }
 
+/**
+ * One contact of an object: at this moment it is exactly there. A list of them is the whole life of a ball: hand, floor,
+ * hand, rim. Between two contacts it flies as gravity has it, so a dribble, a pass and a rally are the same thing.
+ */
+export interface Touch {
+  /** Seconds from the start of the beat. */
+  t: number;
+  /** A body part, another object, a point of the world in metres (its middle), or the floor under its way. */
+  at: { el: string; ball?: Ball } | { p: Vec3 } | "floor";
+  /** Seconds it stays there, riding along. Missing = it only touches. */
+  hold?: number;
+  /** Below the hand instead of on top of it: a dribble, a carry by the side. */
+  under?: boolean;
+  /** Metres past the hand, away from the shoulder: the head of a racket or a bat. */
+  past?: number;
+}
+
 export interface Beat {
   id: string;
   /** Element id. */
@@ -84,6 +101,8 @@ export interface Beat {
   keys?: CustomKey[];
   /** Props: who has it when the beat ends. */
   catchBy?: Attach;
+  /** Props: every contact it has during the beat. They take the place of the move and the path. */
+  touches?: Touch[];
   locks?: Layer[];
   /** Still a drawing of the animatic: it is shown as held poses until its motion is generated. */
   held?: boolean;
@@ -255,6 +274,43 @@ export interface AnimElement {
   enters?: string;
   /** Props: part of the place, not something the story uses. */
   scenery?: boolean;
+  /** Props made of several shapes, in metres from the middle of the thing. */
+  parts?: Part[];
+  /** Props: held along the forearm, like a racket, instead of resting on the hand. */
+  grip?: "arm";
+  /** Characters: what they look like, read from their picture or their words (lib/world/look.ts). */
+  wear?: Wear;
+}
+
+export interface Part {
+  shape: Primitive;
+  color: string;
+  pos: Vec3;
+  size: Vec3;
+  /** Degrees. */
+  rot?: Vec3;
+  /** Lit from inside: a screen, a visor, a lamp. */
+  glow?: boolean;
+}
+
+export const HAIRS = ["bald", "short", "afro", "bun", "long", "braids"] as const;
+/** The colours and shapes that tell one character from another at a glance. */
+export interface Wear {
+  skin: string;
+  hair: { style: (typeof HAIRS)[number]; color: string };
+  top: string;
+  /** From the ribs down, when a suit changes colour there. */
+  belly?: string;
+  /** Sleeves and side panels, when they differ from the top. */
+  trim?: string;
+  bottom: string;
+  shoes: string;
+  /** Bare arms: the sleeves stop at the shoulder. */
+  sleeveless?: boolean;
+  cap?: string;
+  visor?: string;
+  gloves?: string;
+  cape?: string;
 }
 
 export const COMPOSITIONS = ["thirds", "centre", "lead", "hero", "small", "diagonal", "two-shot", "over-shoulder", "free"] as const;

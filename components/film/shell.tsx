@@ -17,6 +17,7 @@ import { ScenePicture } from "./pictures";
 import { Round, STEP_LOOK, wash } from "./look";
 import { ScriptPage } from "./script-page";
 import { WorldPage } from "./world-page";
+import { ModelSettings } from "./models";
 import { FilmingBar, TakeWatcher } from "./export-panel";
 import { SceneEditor } from "./scene-editor";
 
@@ -62,6 +63,7 @@ export function FilmStudio({ project }: { project: Project }) {
           <nav aria-label="Steps" className="hidden flex-1 justify-center gap-1 lg:flex">
             <Steps step={step} onGo={(s) => goTo(project.id, s)} />
           </nav>
+          <ModelSettings />
           <HistoryControls project={project} className="bg-transparent shadow-none" />
           {next ? (
             <button onClick={forward} className="flex h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-extrabold text-white shadow-sm transition hover:brightness-105 active:scale-95" style={{ background: `color-mix(in srgb, ${STEP_LOOK[next].color} 78%, #16210c)` }}>

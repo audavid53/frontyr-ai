@@ -1,4 +1,5 @@
 import "server-only";
+import { DEFAULT_TEXT } from "@/lib/ai-options";
 
 // Centralised, server-only configuration. Nothing here is ever sent to the browser.
 const e = process.env;
@@ -10,9 +11,9 @@ export const env = {
   googleClientSecret: e.GOOGLE_CLIENT_SECRET ?? "",
   allowGuest: e.ALLOW_GUEST === "true" || e.NODE_ENV !== "production",
   openaiKey: e.OPENAI_API_KEY ?? "",
-  modelReasoning: e.OPENAI_REASONING_MODEL || "gpt-5.5",
+  modelReasoning: e.OPENAI_REASONING_MODEL || DEFAULT_TEXT,
   /** Writes and reviews scene code. */
-  modelScene: e.OPENAI_SCENE_MODEL || e.OPENAI_REASONING_MODEL || "gpt-5.5",
+  modelScene: e.OPENAI_SCENE_MODEL || e.OPENAI_REASONING_MODEL || DEFAULT_TEXT,
   modelFast: e.OPENAI_FAST_MODEL || "gpt-5.4-mini",
   modelImage: e.OPENAI_IMAGE_MODEL || "gpt-image-2",
   modelTts: e.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",
