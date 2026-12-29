@@ -150,16 +150,23 @@ export function compose(c: Compiled, shot: Shot, aspect: number): CameraSetup {
     const a = foot(main, shot.start);
     const b = foot(other, shot.start);
     const n = unit([b[0] - a[0], 0, b[2] - a[2]]);
-    const side: Vec3 = [n[2], 0, -n[0]];
-    const eye: Vec3 = add(add(add(b, n, 0.95), side, 0.42), [0, heightOf(other) * 0.93, 0]);
+    // The shoulder nearest the camera, so that the answering shot stays on the same side of the two of them.
+    const over: Vec3 = [n[2], 0, -n[0]];
+    const near = dot(sub(shot.camera.pos, shot.camera.target), over) < 0 ? -1 : 1;
+    // When the two stand close, step out sideways until the near head no longer covers the far one.
+    const [back, gap] = [0.55 * heightOf(other), Math.hypot(b[0] - a[0], b[2] - a[2])];
+    let out = 0.25 * heightOf(other);
+    while (out < 1.5 && Math.atan(out / back) - Math.atan(out / (back + gap)) < 21 * RAD) out += 0.05;
+    const eye: Vec3 = add(add(add(b, n, back), over, out * near), [0, heightOf(other) * 0.93, 0]);
     const cam: CameraSetup = { pos: eye, target: add(a, [0, H * 0.84, 0]), fov: 34 };
-    return { ...cam, target: add(cam.target, basis(cam).right, 0.12 * Math.hypot(...sub(a, b))) };
+    return { ...cam, target: add(cam.target, basis(cam).right, 0.12 * near * Math.hypot(...sub(a, b))) };
   }
 
   const right: Vec3 = [Math.cos(az), 0, -Math.sin(az)];
   const span = Math.max(...seen.map((p) => dot(p, right))) - Math.min(...seen.map((p) => dot(p, right)));
   const rise = Math.max(...seen.map((p) => p[1])) - Math.min(...seen.map((p) => p[1]));
-  const frame = Math.max(size.frame * H * (shot.rule === "small" ? 1.7 : 1), (span + 0.7 * H) / (aspect * 0.62), rise + 1.2 * H);
+  // Only a path needs room around it. Somebody who stays put is framed as tight as the size says.
+  const frame = Math.max(size.frame * H * (shot.rule === "small" ? 1.7 : 1), span > 0.15 ? (span + 0.7 * H) / (aspect * 0.62) : 0, rise > 0.1 ? rise + 1.2 * H : 0);
   const focus = add(mid, [0, size.middle * H, 0]);
   const cam = orbit(focus, az, pitch, frame, fov);
   const travel = dot(sub(feet.at(-1)!, feet[0]), right);
