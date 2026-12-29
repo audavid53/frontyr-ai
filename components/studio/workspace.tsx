@@ -26,7 +26,7 @@ import { STAGE_ICON } from "./stage-icons";
 // 3D-heavy stages load on demand (keeps the first paint light on phones).
 const TimelineEditor = dynamic(() => import("./phases/timeline-phase").then((m) => m.TimelineEditor), { ssr: false, loading: () => <PhaseLoading /> });
 const SceneEditor = dynamic(() => import("./direct/scene-editor").then((m) => m.SceneEditor), { ssr: false, loading: () => <PhaseLoading /> });
-const BeatStudio = dynamic(() => import("@/components/beats/studio").then((m) => m.BeatStudio), { ssr: false, loading: () => <PhaseLoading /> });
+const FilmStudio = dynamic(() => import("@/components/film/shell").then((m) => m.FilmStudio), { ssr: false, loading: () => <PhaseLoading /> });
 const VideoEditor = dynamic(() => import("./phases/video-phase").then((m) => m.VideoEditor), { ssr: false, loading: () => <PhaseLoading /> });
 
 function PhaseLoading() {
@@ -71,7 +71,7 @@ export function Workspace({ id }: { id: string }) {
       </div>
     );
 
-  if (project.engine === "beats") return <BeatStudio project={project} />;
+  if (project.engine === "beats") return <FilmStudio project={project} />;
 
   const go = (phase: PhaseId) => {
     update(id, (d) => void (d.phase = phase), { track: false });

@@ -85,6 +85,39 @@ export interface Beat {
   /** Props: who has it when the beat ends. */
   catchBy?: Attach;
   locks?: Layer[];
+  /** Still a drawing of the animatic: it is shown as held poses until its motion is generated. */
+  held?: boolean;
+  /** The line of the script it was laid out from (lib/film/types.ts StoryBeat). */
+  from?: string;
+}
+
+export const AUDIO_KINDS = ["voice", "effect", "ambience", "music"] as const;
+export type AudioKind = (typeof AUDIO_KINDS)[number];
+export const AUDIO_LABEL: Record<AudioKind, string> = { voice: "Voice", effect: "Sound effect", ambience: "Background sound", music: "Music" };
+/** One sound on the timeline. */
+export interface AudioClip {
+  id: string;
+  kind: AudioKind;
+  /** The words spoken, or what is heard. */
+  text: string;
+  /** Seconds from the start of the timeline; from the start of the action when it is tied to one. */
+  at: number;
+  dur: number;
+  /** The beat it belongs to: it goes wherever that action goes. */
+  tie?: string;
+  /** Voices: the element that speaks. */
+  who?: string;
+  delivery?: string;
+  /** Voice id, when it differs from the character's own. */
+  voice?: string;
+  /** The recording. Missing = the built-in sound or the browser's own voice stands in. */
+  url?: string;
+  /** Built-in sound (lib/film/foley.ts). */
+  builtin?: string;
+  /** 0…1. */
+  volume: number;
+  /** Laid out by the app, so laying the scene out again may replace it. */
+  auto?: boolean;
 }
 
 export const JOINTS = ["elbowL", "elbowR", "kneeL", "kneeR"] as const;
@@ -212,6 +245,16 @@ export interface AnimElement {
   attach?: Attach;
   /** The project character this stands for. */
   refId?: string;
+  /** Characters: 0 feather light … 1 very heavy. Missing = .5. It adds to the weight of every beat. */
+  mass?: number;
+  /** Characters: how far the body squashes and stretches, 0 stiff … 2 rubber. Missing = 1. */
+  squash?: number;
+  /** Characters: how late hands, head and chest arrive, 0 all together … 2 floppy. Missing = 1. */
+  loose?: number;
+  /** Characters: the beat they come in with. Until it starts they are not on stage. */
+  enters?: string;
+  /** Props: part of the place, not something the story uses. */
+  scenery?: boolean;
 }
 
 export const COMPOSITIONS = ["thirds", "centre", "lead", "hero", "small", "diagonal", "two-shot", "over-shoulder", "free"] as const;
@@ -258,6 +301,8 @@ export interface Shot {
   follow: number;
   /** Where elements are placed when the shot opens. Elements without a mark carry on from the shot before. */
   marks: Record<string, { pos: Vec3; facing: number; pose?: string }>;
+  /** Why the camera rules chose it, in one sentence. */
+  why?: string;
 }
 
 export const STYLES = {
@@ -274,6 +319,9 @@ export interface AnimDoc {
   elements: AnimElement[];
   beats: Beat[];
   shots: Shot[];
+  audio?: AudioClip[];
+  /** Never stored: the animatic shows every beat as held drawings. */
+  hold?: boolean;
   /** The World place used as the set. */
   envId?: string;
   sky: string;
@@ -305,6 +353,16 @@ export interface Reference {
 export const emptyDoc = (): AnimDoc => ({ v: 1, style: "feature", elements: [], beats: [], shots: [], sky: "#dbe9ef", floor: "#cddcae" });
 
 /** Where the content ends. The timeline itself has no end. */
-export const docEnd = (d: Pick<AnimDoc, "beats" | "shots">) => Math.max(0, ...d.beats.map((b) => b.start + b.dur), ...d.shots.map((s) => s.start + s.dur));
+export const docEnd = (d: Pick<AnimDoc, "beats" | "shots">) => {
+  let end = 0;
+  for (const b of d.beats) end = Math.max(end, b.start + b.dur);
+  for (const s of d.shots) end = Math.max(end, s.start + s.dur);
+  return end;
+};
+/** When a sound is heard, on the timeline. */
+export const clipStart = (d: Pick<AnimDoc, "beats">, a: Pick<AudioClip, "at" | "tie">) => (a.tie ? (d.beats.find((b) => b.id === a.tie)?.start ?? 0) : 0) + a.at;
 
 export const LIMITS = { beat: [0.1, 60], phase: [0, 30], travel: 60, elements: 60, beats: 5000 } as const;
+
+/** Whether somebody has come in yet. */
+export const onStage = (d: Pick<AnimDoc, "beats">, e: Pick<AnimElement, "enters">, t: number) => !e.enters || t >= (d.beats.find((b) => b.id === e.enters)?.start ?? 0) - 1e-3;

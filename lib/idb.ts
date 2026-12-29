@@ -1,5 +1,5 @@
 // Minimal IndexedDB key-value store for zustand persistence (projects can hold images → too big for localStorage).
-import type { StateStorage } from "zustand/middleware";
+import type { PersistStorage, StateStorage, StorageValue } from "zustand/middleware";
 
 const DB = "frontyr";
 const STORE = "kv";
@@ -53,3 +53,38 @@ export const idbStorage: StateStorage = {
     }
   },
 };
+
+/**
+ * Saves a moment after the last change instead of on every one: writing a long film out as text takes longer than a frame.
+ * Leaving the page, or hiding it, saves at once.
+ */
+export function laterStorage<S>(to: StateStorage, wait = 400): PersistStorage<S> {
+  const next = new Map<string, StorageValue<S>>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    for (const [name, value] of next) void to.setItem(name, JSON.stringify(value));
+    next.clear();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
+  }
+  return {
+    getItem: async (name) => {
+      const waiting = next.get(name);
+      if (waiting) return waiting;
+      const text = await to.getItem(name);
+      return text ? (JSON.parse(text) as StorageValue<S>) : null;
+    },
+    setItem: (name, value) => {
+      next.set(name, value);
+      timer ??= setTimeout(flush, wait);
+    },
+    removeItem: (name) => {
+      next.delete(name);
+      return to.removeItem(name);
+    },
+  };
+}

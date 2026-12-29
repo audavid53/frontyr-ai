@@ -1,7 +1,7 @@
 // The two pictures the app draws for the user: a character sheet, and a finished opening frame drawn over the block-out.
 import { api } from "./api";
 import { segmentReferences, type PromptRef } from "./render";
-import type { Character, Project, RenderSegment } from "./types";
+import type { Character, Environment, Project, RenderSegment } from "./types";
 import { useCreditsStore } from "./use-credits";
 import { mainPicture, SHEET } from "./world";
 
@@ -27,6 +27,10 @@ async function draw(body: Record<string, unknown>): Promise<string> {
 
 /** Outfit from the front without the head, outfit from behind, and the face close up, in one picture. */
 export const drawSheet = (p: Project, c: Character) => draw({ kind: "character", title: c.name.slice(0, 120), prompt: characterPrompt(c).slice(0, 4000), style: styleOf(p), aspect: "landscape", view: SHEET, sourceUrl: mainPicture(c) });
+
+/** The place as one wide picture, empty of people. */
+export const placePrompt = (e: Environment) => [e.prompt || e.description || e.name, e.layout, e.landmarks, e.timeOfDay, e.lighting].filter(Boolean).join(". ").slice(0, 3800);
+export const drawPlace = (p: Project, e: Environment) => draw({ kind: "environment", title: e.name.slice(0, 120), prompt: placePrompt(e), style: styleOf(p), aspect: "landscape", view: "Wide view" });
 
 const openingRefs = (p: Project, s: RenderSegment): PromptRef[] => segmentReferences(p, s).slice(0, 5);
 /** Changes when the block-out's first frame, or a picture it is drawn from, changes. */

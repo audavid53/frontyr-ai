@@ -1,8 +1,9 @@
 "use client";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 import { emptyHistory, record, redo, restore, undo, type History } from "./history";
-import { idbStorage } from "./idb";
+import type { FilmScene } from "./film/types";
+import { idbStorage, laterStorage } from "./idb";
 import type { Project } from "./types";
 import { migrateProject } from "./migrate";
 import { timelineFromScenes } from "./scene/timeline";
@@ -19,6 +20,8 @@ interface ProjectsState {
    * `track: false` is for what the user did not edit: moving between stages, and finished jobs landing.
    */
   update: (id: string, fn: (draft: Project) => void, opts?: { track?: boolean }) => void;
+  /** The same for one scene of the film. Only that scene is copied, so a long film costs no more to edit than a short one. */
+  updateScene: (id: string, sceneId: string, fn: (draft: FilmScene) => void, opts?: { track?: boolean }) => void;
   undo: (id: string) => void;
   redo: (id: string) => void;
   /** Go back to a saved version (itself undoable). */
@@ -55,6 +58,18 @@ export const useProjects = create<ProjectsState>()(
             ...(opts?.track === false ? {} : { history: { ...s.history, [id]: record(s.history[id] ?? emptyHistory(), cur, Date.now()) } }),
           }));
         },
+        updateScene: (id, sceneId, fn, opts) => {
+          const cur = get().projects[id];
+          const old = cur?.film?.scenes.find((s) => s.id === sceneId);
+          if (!cur?.film || !old) return;
+          const draft = structuredClone(old);
+          fn(draft);
+          const next: Project = { ...cur, film: { ...cur.film, scenes: cur.film.scenes.map((s) => (s === old ? draft : s)) } };
+          set((s) => ({
+            projects: { ...s.projects, [id]: stamp(next) },
+            ...(opts?.track === false ? {} : { history: { ...s.history, [id]: record(s.history[id] ?? emptyHistory(), cur, Date.now()) } }),
+          }));
+        },
         undo: (id) => step(id, undo),
         redo: (id) => step(id, redo),
         restoreVersion: (id, snapshot) => {
@@ -76,8 +91,8 @@ export const useProjects = create<ProjectsState>()(
     },
     {
       name: "frontyr-projects",
-      // v2: keyed camera and the short motion list. v3: project version 2 (lib/migrate.ts).
-      version: 3,
+      // v2: keyed camera and the short motion list. v3: project version 2 (lib/migrate.ts). v4: films with scenes.
+      version: 4,
       migrate: (state) => {
         const s = state as { projects?: Record<string, Project> };
         // One damaged project must not stop the others from opening (and then being saved over).
@@ -90,7 +105,7 @@ export const useProjects = create<ProjectsState>()(
         }
         return s as { projects: Record<string, Project> };
       },
-      storage: createJSONStorage(() => idbStorage),
+      storage: laterStorage(idbStorage),
       partialize: (s) => ({ projects: s.projects }),
       onRehydrateStorage: () => () => useProjects.setState({ hydrated: true }),
     },

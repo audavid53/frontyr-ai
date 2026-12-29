@@ -21,8 +21,9 @@ export function FineTune({ children, title = "Fine-tune" }: { children: React.Re
 }
 
 /** A button with a small panel over the page. Escape or a press elsewhere closes it. */
-export function Popover({ button, label, children, className, up }: { button: React.ReactNode; label: string; children: (close: () => void) => React.ReactNode; className?: string; up?: boolean }) {
+export function Popover({ button, label, children, className, up, fixed }: { button: React.ReactNode; label: string; children: (close: () => void) => React.ReactNode; className?: string; up?: boolean; /** Inside something that scrolls: placed on the page, so nothing cuts it off. */ fixed?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<DOMRect | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -41,11 +42,11 @@ export function Popover({ button, label, children, className, up }: { button: Re
   }, [open]);
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 items-center gap-1 rounded-full bg-muted px-3 text-xs font-semibold hover:bg-black/10">
+      <button type="button" aria-label={label} aria-expanded={open} onClick={(e) => (setAt(e.currentTarget.getBoundingClientRect()), setOpen(!open))} className="flex h-8 items-center gap-1 rounded-full bg-muted px-3 text-xs font-semibold hover:bg-black/10">
         {button}
       </button>
       {open ? (
-        <div role="dialog" aria-label={label} className={cn("absolute right-0 z-50 max-h-[60dvh] overflow-y-auto rounded-2xl bg-white p-2.5 shadow-card ring-1 ring-black/10", up ? "bottom-10" : "top-10", className)}>
+        <div role="dialog" aria-label={label} style={fixed && at ? { top: at.bottom + 6, left: at.left } : undefined} className={cn("z-50 max-h-[60dvh] overflow-y-auto rounded-[20px] bg-white p-2.5 shadow-card ring-1 ring-black/10", fixed ? "fixed" : up ? "absolute bottom-10 right-0" : "absolute right-0 top-10", className)}>
           {children(() => setOpen(false))}
         </div>
       ) : null}
@@ -84,7 +85,7 @@ export function Slide({ label, value, min, max, step = 0.01, unit = "", format, 
     <label className="flex items-center gap-2 py-1 text-xs font-medium">
       <span className="w-[74px] shrink-0 text-foreground/75">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onDone} onKeyUp={onDone} onBlur={onDone} className="h-6 min-w-0 flex-1 accent-[var(--brand-600)]" />
-      <span className="w-14 shrink-0 text-right font-mono text-[11px] tabular-nums">{format ? format(value) : `${value.toFixed(2)}${unit}`}</span>
+      <span className="w-14 shrink-0 text-right text-[11px] tabular-nums">{format ? format(value) : `${value.toFixed(2)}${unit}`}</span>
     </label>
   );
 }
@@ -99,7 +100,7 @@ export function Num({ label, value, step = 0.1, onDone }: { label: string; value
   return (
     <label className="block min-w-0 flex-1 text-[11px] font-medium text-foreground/70">
       {label}
-      <input type="number" step={step} value={text ?? String(Math.round(value * 100) / 100)} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="mt-0.5 h-8 w-full rounded-lg border border-border bg-white px-2 font-mono text-xs text-foreground outline-none focus:border-brand-400" />
+      <input type="number" step={step} value={text ?? String(Math.round(value * 100) / 100)} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="mt-0.5 h-8 w-full rounded-lg border border-border bg-white px-2 text-xs text-foreground outline-none focus:border-brand-400" />
     </label>
   );
 }

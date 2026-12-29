@@ -19,6 +19,13 @@ export async function pullRemoteProjects() {
   }
 }
 
+/** A long film is several megabytes of text, and about a tenth of that zipped. */
+async function send(url: string, text: string) {
+  const zip = text.length > 500_000 && typeof CompressionStream !== "undefined";
+  const body = zip ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob() : text;
+  await fetch(url, { method: "PUT", credentials: "same-origin", headers: { "content-type": zip ? "application/octet-stream" : "application/json", ...(zip ? { "x-body": "gzip" } : {}) }, body });
+}
+
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 export function schedulePush(p: Project, delay = 2500) {
   if (isSample(p.id)) return;
@@ -27,8 +34,8 @@ export function schedulePush(p: Project, delay = 2500) {
     p.id,
     setTimeout(() => {
       // Large inline media stays local; the server stores the document only.
-      const slim = JSON.parse(JSON.stringify(p, (_k, v) => (typeof v === "string" && v.startsWith("data:") && v.length > 50_000 ? undefined : v)));
-      api(`/api/projects/${p.id}`, slim, "PUT").catch(() => {});
+      const text = JSON.stringify(p, (_k, v) => (typeof v === "string" && v.startsWith("data:") && v.length > 50_000 ? undefined : v));
+      void send(`/api/projects/${p.id}`, text).catch(() => {});
     }, delay),
   );
 }

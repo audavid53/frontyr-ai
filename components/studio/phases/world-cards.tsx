@@ -12,6 +12,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { sceneWords } from "@/lib/film/write";
 import { saveVersion, useProjects } from "@/lib/store";
 import type { Character, Environment, Project, StyleCard } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,7 @@ import { ImageActions, useImageActions } from "../media-card";
 type Tab = "characters" | "places" | "style";
 
 const scriptText = (p: Project) =>
-  p.script
+  p.film ? p.film.scenes.map((s) => `## ${s.name}\n${s.summary}\n${sceneWords(p, s)}`).join("\n\n").slice(0, 38_000) : p.script
     .map((b) => `## ${b.title}\n${b.scenes.flatMap((s) => s.blocks.map((x) => (x.kind === "dialogue" ? `${x.characterIds.join("+")} (${x.delivery}): ${x.text}` : x.text))).join("\n")}`)
     .join("\n\n")
     .slice(0, 38_000);
@@ -162,7 +163,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
   );
 }
 
-function CharacterCard({ project, c }: { project: Project; c: Character }) {
+export function CharacterCard({ project, c, children }: { project: Project; c: Character; children?: React.ReactNode }) {
   const update = useProjects((s) => s.update);
   const set = (fn: (x: Character) => void) => update(project.id, (d) => fn(d.characters.find((x) => x.id === c.id)!));
   return (
@@ -171,6 +172,7 @@ function CharacterCard({ project, c }: { project: Project; c: Character }) {
       <div className="px-4 pb-4 pt-3">
         <h3 className="text-xl font-extrabold">{c.name}</h3>
         <p className="text-sm text-muted-foreground">{c.role}</p>
+        {children}
         <div className="mt-2 divide-y divide-border">
           <Field label="Looks" value={c.appearance} onChange={(v) => set((x) => void (x.appearance = v))} />
           <Field label="Clothes" value={c.clothes ?? ""} onChange={(v) => set((x) => void (x.clothes = v))} />
@@ -189,7 +191,7 @@ function CharacterCard({ project, c }: { project: Project; c: Character }) {
   );
 }
 
-function PlaceCard({ project, e }: { project: Project; e: Environment }) {
+export function PlaceCard({ project, e }: { project: Project; e: Environment }) {
   const update = useProjects((s) => s.update);
   const set = (fn: (x: Environment) => void) => update(project.id, (d) => fn(d.environments.find((x) => x.id === e.id)!));
   return (
@@ -211,7 +213,7 @@ function PlaceCard({ project, e }: { project: Project; e: Environment }) {
   );
 }
 
-function StyleCardView({ project, s }: { project: Project; s: StyleCard }) {
+export function StyleCardView({ project, s }: { project: Project; s: StyleCard }) {
   const update = useProjects((x) => x.update);
   const set = (fn: (x: StyleCard) => void) => update(project.id, (d) => fn(d.style));
   const actions = useImageActions({ kind: "style", view: "Look", title: s.name || "Style", prompt: s.prompt || s.look, style: s.look, aspect: "landscape", imageUrl: s.imageUrl, refUrl: s.refUrl, onChange: (p) => set((x) => void Object.assign(x, p)) });

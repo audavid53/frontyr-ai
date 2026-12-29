@@ -100,9 +100,9 @@ export function PosePanel({ beat, actions }: { beat: Beat; actions?: React.React
         {poses.map((k, n) => (
           <li key={k.id}>
             <button onClick={() => open(n)} aria-current={k.id === pose} className={cn("flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold", k.id === pose ? "bg-brand-100 text-brand-900" : "bg-muted hover:bg-brand-50")}>
-              <span className="w-4 font-mono text-[11px] text-foreground/60">{n + 1}</span>
+              <span className="w-4 text-[11px] text-foreground/60">{n + 1}</span>
               <span className="min-w-0 flex-1 truncate">{k.name}</span>
-              <span className="font-mono text-[11px] text-foreground/60">{times[n].t.toFixed(2)}s</span>
+              <span className="text-[11px] text-foreground/60">{times[n].t.toFixed(2)}s</span>
             </button>
           </li>
         ))}

@@ -1,147 +1,14 @@
 "use client";
-// The side panel: what you can add. Script and World are the same sections as in the rest of the app, with a
-// button that brings their contents onto the stage and the timeline.
-import { useState } from "react";
-import { CircleNotch, FilmSlate, FilmScript, MapPin, Person, Plus, UserPlus } from "@phosphor-icons/react";
-import { Button } from "@/components/ui/button";
-import { Segmented } from "@/components/ui/chip";
-import { Textarea } from "@/components/ui/input";
-import { toast } from "@/components/ui/toast";
-import { api } from "@/lib/api";
-import { arrange, compose } from "@/lib/beats/compose";
-import { elementFromCharacter, layOutScript } from "@/lib/beats/direct";
-import { compile } from "@/lib/beats/engine";
-import { ELEMENT_COLORS, makeElement, makeShot } from "@/lib/beats/make";
+// What can be brought into a scene: the characters of the story, stand-in people, and simple things.
+import { Person } from "@phosphor-icons/react";
+import { elementFromCharacter } from "@/lib/beats/direct";
+import { makeElement } from "@/lib/beats/make";
 import { OBJECTS, PEOPLE } from "@/lib/beats/cast";
-import { docEnd, type AnimElement } from "@/lib/beats/types";
-import { saveVersion, useProjects } from "@/lib/store";
-import type { Character, Environment, Project } from "@/lib/types";
-import { cn, uid } from "@/lib/utils";
-import { ScriptPhase } from "@/components/studio/phases/script-phase";
-import { WorldPhase } from "@/components/studio/phases/world-phase";
+import type { AnimElement } from "@/lib/beats/types";
+import { mainPicture } from "@/lib/world";
 import { bring } from "./prompt-bar";
 import { Section } from "./fields";
-import { useEditorApi, usePlayer, useView, type PanelId } from "./state";
-
-export function Panel({ id }: { id: PanelId }) {
-  if (id === "story") return <StoryPanel />;
-  if (id === "add") return <ElementsPanel />;
-  return <ShotsPanel />;
-}
-
-/** The script and the world it plays in: two halves of one thing, both optional. */
-function StoryPanel() {
-  const [tab, setTab] = useState<"script" | "world">("script");
-  return (
-    <>
-      <Segmented className="m-3 mb-1 shrink-0" value={tab} onChange={setTab} options={[{ value: "script", label: "Script" }, { value: "world", label: "Characters and places" }]} />
-      {tab === "script" ? <ScriptPanel /> : <WorldPanel />}
-    </>
-  );
-}
-
-/* ───────────── script ───────────── */
-
-function ScriptPanel() {
-  const { project, doc, edit } = useEditorApi();
-  const update = useProjects((s) => s.update);
-  const [idea, setIdea] = useState(project.idea);
-  const [secs, setSecs] = useState("30");
-  const [busy, setBusy] = useState(false);
-  const write = async () => {
-    if (idea.trim().length < 8) return toast("Tell us a little more about the idea.", "error");
-    setBusy(true);
-    try {
-      const r = await api<{ offline: boolean; data: Pick<Project, "title" | "story" | "outline" | "script" | "characters" | "environments"> & { style?: Project["style"] } }>("/api/ai/script", { idea, type: project.type === "motion" ? "story" : project.type, aspect: project.aspect, seconds: Number(secs) });
-      await saveVersion(project.id, "Before writing the script");
-      update(project.id, (d) => {
-        // Characters and places already made in the World stay.
-        d.idea = idea;
-        if (d.title === "Untitled animation") d.title = r.data.title;
-        Object.assign(d, { story: r.data.story, outline: r.data.outline, script: r.data.script });
-        d.characters = [...d.characters, ...r.data.characters.filter((c) => !d.characters.some((x) => x.id === c.id))];
-        d.environments = [...d.environments, ...r.data.environments.filter((e) => !d.environments.some((x) => x.id === e.id))];
-        if (r.data.style && !d.style.prompt) d.style = r.data.style;
-      });
-      if (r.offline) toast("A sample draft was written. Add an OpenAI key for scripts from your idea.");
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not write the script", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const lay = async () => {
-    await saveVersion(project.id, "Before laying out the script");
-    const r = layOutScript(project, doc);
-    if (!r.beats) return toast("The script has no actions yet.", "error");
-    const c = compile(r.doc);
-    for (const s of r.doc.shots.slice(doc.shots.length)) s.camera = compose(c, s, 16 / 9);
-    edit((d) => Object.assign(d, r.doc));
-    toast(`${r.beats} beats and ${r.doc.shots.length - doc.shots.length} shots added.${r.unread ? ` ${r.unread} action lines had no move the reader knows; describe those in the box under the stage.` : ""}`, "success");
-  };
-  if (!project.script.length)
-    return (
-      <Section title="Write a script">
-        <p className="mb-2 text-xs leading-snug text-muted-foreground">Optional. You can also just say what happens in the box under the stage.</p>
-        <Textarea aria-label="Your idea" value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={4000} rows={5} placeholder="A courier leaps between rooftops to deliver one hot soup." />
-        <Segmented className="mt-2" value={secs} onChange={setSecs} options={["15", "30", "60", "120", "180"].map((s) => ({ value: s, label: `${s}s` }))} />
-        <Button variant="primary" className="mt-3 w-full" disabled={busy} onClick={write}>
-          {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <FilmScript weight="fill" />} {busy ? "Writing…" : "Write the script"}
-        </Button>
-      </Section>
-    );
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background pt-3">
-      <ScriptPhase project={project} />
-      <div className="border-t border-border bg-white p-3">
-        <Button variant="primary" className="w-full" onClick={lay}>
-          <FilmSlate weight="fill" /> Lay it out on the timeline
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/* ───────────── world ───────────── */
-
-const newCharacter = (n: number): Character => ({
-  id: uid("c"), name: `Character ${n + 1}`, color: ELEMENT_COLORS[n % ELEMENT_COLORS.length], role: "", description: "", appearance: "", personality: "", want: "", need: "", flaw: "", arc: "", voice: "", prompt: "",
-  blockout: { kind: "humanoid", height: 1.7, build: "average", head: "sphere", body: "capsule", color: "#e0a07a", accent: ELEMENT_COLORS[n % ELEMENT_COLORS.length], eyes: 2 },
-});
-const newPlace = (n: number): Environment => ({ id: uid("e"), name: `Place ${n + 1}`, description: "", mood: "", lighting: "", prompt: "", size: [14, 12], floorColor: "#cddcae", skyColor: "#dbe9ef", objects: [] });
-
-function WorldPanel() {
-  const { project, doc, edit } = useEditorApi();
-  const update = useProjects((s) => s.update);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <div className="flex gap-2 px-4 py-3">
-        <Button size="sm" className="flex-1" onClick={() => update(project.id, (d) => void d.characters.push(newCharacter(d.characters.length)))}>
-          <UserPlus weight="fill" /> New character
-        </Button>
-        <Button size="sm" className="flex-1" onClick={() => update(project.id, (d) => void d.environments.push(newPlace(d.environments.length)))}>
-          <MapPin weight="fill" /> New place
-        </Button>
-      </div>
-      {project.characters.length || project.environments.length ? <WorldPhase project={project} /> : <p className="flex-1 px-4 text-sm leading-relaxed text-muted-foreground">Characters and places live here, with their pictures and 3D models. Add one, or write a script and they arrive with it.</p>}
-      {project.environments.length ? (
-        <div className="border-t border-border bg-white p-3">
-          <label className="flex items-center gap-2 text-xs font-semibold">
-            Set on the stage
-            <select value={doc.envId ?? ""} onChange={(e) => edit((d) => void (d.envId = e.target.value || undefined))} className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-white px-2">
-              <option value="">Plain ground</option>
-              {project.environments.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      ) : null}
-    </div>
-  );
-}
+import { useEditorApi, useView } from "./state";
 
 /* ───────────── elements ───────────── */
 
@@ -154,7 +21,7 @@ function spot(els: AnimElement[]): [number, number, number] {
   return [0, 0, -2];
 }
 
-function ElementsPanel() {
+export function ElementsPanel() {
   const { doc, project, edit, aspect } = useEditorApi();
   const add = (el: AnimElement) => {
     edit((d) => {
@@ -178,12 +45,12 @@ function ElementsPanel() {
                 label={c.name}
                 onClick={() => {
                   const e = elementFromCharacter(project, c.id, doc.elements.filter((x) => x.kind === "character").length);
-                  if (e) add({ ...e, pos: spot(doc.elements) });
+                  if (e) add({ ...e, ...c.body, pos: spot(doc.elements) });
                 }}
               >
-                {c.imageUrl ? (
+                {mainPicture(c) ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={c.imageUrl} alt="" className="size-full object-cover" />
+                  <img src={mainPicture(c)} alt="" className="size-full object-cover" />
                 ) : (
                   <Person weight="fill" className="size-9" style={{ color: c.color }} />
                 )}
@@ -216,13 +83,13 @@ function ElementsPanel() {
 
 function Tile({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} className="group rounded-xl border border-border bg-white p-1.5 text-center transition hover:border-brand-400 active:scale-[0.97]">
-      <span className="grid h-16 place-items-center overflow-hidden rounded-lg bg-muted">{children}</span>
+    <button onClick={onClick} className="group rounded-2xl border border-border bg-white p-1.5 text-center transition hover:border-brand-400 active:scale-[0.97]">
+      <span className="grid h-16 place-items-center overflow-hidden rounded-xl bg-muted">{children}</span>
       <span className="mt-1 block truncate text-xs font-semibold">{label}</span>
     </button>
   );
 }
-function BallFigure({ el }: { el: Partial<AnimElement> }) {
+export function BallFigure({ el }: { el: Partial<AnimElement> }) {
   const w = el.build === "stocky" ? 1.3 : el.build === "slim" ? 0.8 : 1;
   const k = ((el.height ?? 1.7) / 1.9) * 54;
   const y = (v: number) => 60 - v * k;
@@ -258,64 +125,5 @@ function ObjectIcon({ el }: { el: Partial<AnimElement> }) {
     <svg viewBox="0 0 60 60" className="h-full" aria-hidden>
       {el.shape === "sphere" ? <circle cx={30} cy={30} r={18} fill={el.color} /> : el.shape === "cone" ? <path d="M30 8 46 50H14Z" fill={el.color} /> : el.shape === "car" ? <path d="M6 40v-9l9-2 6-9h17l8 9 8 3v8h-5a6 6 0 0 1-12 0H23a6 6 0 0 1-12 0Z" fill={el.color} /> : <rect x={30 - W / 2} y={52 - H} width={W} height={H} rx={2} fill={el.color} />}
     </svg>
-  );
-}
-
-/* ───────────── shots ───────────── */
-
-function ShotsPanel() {
-  const { doc, compiled, aspect, edit } = useEditorApi();
-  const sel = useView((s) => s.sel);
-  const list = [...doc.shots].sort((a, b) => a.start - b.start);
-  const add = () => {
-    const start = list.length ? Math.max(...list.map((s) => s.start + s.dur)) : 0;
-    const on = doc.elements.filter((e) => e.kind === "character").map((e) => e.id).slice(0, 2);
-    const s = makeShot(doc, start, Math.max(3, docEnd(doc) - start), on, { rule: on.length > 1 ? "two-shot" : "thirds" });
-    s.camera = compose(compiled, s, aspect);
-    edit((d) => void d.shots.push(s));
-    useView.getState().set({ sel: { kind: "shot", id: s.id }, mode: "layout" });
-    usePlayer.getState().seek(start);
-  };
-  const composeAll = () => {
-    edit((d) => {
-      for (const s of d.shots) {
-        if (s.rule === "free") continue;
-        if (Object.keys(s.marks).length > 1) s.marks = arrange(d, s);
-        s.camera = compose(compile(d), s, aspect);
-      }
-    });
-    toast("Every shot framed again by its rule. Shots placed by hand were left alone.", "success");
-  };
-  return (
-    <Section title="Shots">
-      <p className="mb-3 text-xs leading-snug text-muted-foreground">Lay out each shot before you polish the acting: who is in it, where they stand, what the camera takes in.</p>
-      <ol className="space-y-1.5">
-        {list.map((s, i) => (
-          <li key={s.id}>
-            <button
-              onClick={() => {
-                useView.getState().set({ sel: { kind: "shot", id: s.id }, mode: "layout" });
-                usePlayer.getState().seek(s.start);
-              }}
-              className={cn("flex w-full items-center gap-2.5 rounded-xl border-2 px-3 py-2 text-left", sel?.id === s.id ? "border-brand-500 bg-brand-50" : "border-border bg-white hover:border-brand-300")}
-            >
-              <span className="text-xs font-bold text-muted-foreground">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{s.name}</span>
-              <span className="font-mono text-[11px] text-muted-foreground">{s.dur.toFixed(1)}s</span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div className="mt-3 flex gap-2">
-        <Button size="sm" variant="primary" className="flex-1" onClick={add}>
-          <Plus weight="bold" /> Add shot
-        </Button>
-        {list.length ? (
-          <Button size="sm" className="flex-1" onClick={composeAll}>
-            Frame all again
-          </Button>
-        ) : null}
-      </div>
-    </Section>
   );
 }

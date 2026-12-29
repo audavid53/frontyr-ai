@@ -1,6 +1,7 @@
 // Bring a stored project up to the current model: four stages and the 2D layer (version 2), the keyed
 // camera (lib/camera.ts) and the short motion and pose lists (lib/motions.ts). Runs on every project read from the device or the
 // cloud; a project already in the current shape passes through unchanged.
+import { filmFrom } from "./film/film";
 import { ACTION_MOTIONS, POSES, type ActionMotion, type CameraAngle, type CameraHeight, type CameraKey, type CameraParams, type OverlayClip, type PhaseId, type Pose, type Project, type ShotSize } from "./types";
 
 const MOTION_MAP: Record<string, ActionMotion> = {
@@ -136,6 +137,10 @@ function toVersion2(p: Project) {
 
 export function migrateProject(p: Project): Project {
   toVersion2(p);
+  if (p.engine === "beats" && !p.film) {
+    p.film = filmFrom(p);
+    delete p.anim;
+  }
   for (const c of p.timeline?.clips ?? []) {
     if (c.kind === "shot" && !Array.isArray((c.params as Partial<CameraParams>)?.keys)) c.params = migrateCamera(c.params as unknown as OldParams);
     if (c.kind === "action") {
