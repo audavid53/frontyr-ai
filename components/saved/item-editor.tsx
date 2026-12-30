@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Trash } from "@phosphor-icons/react";
 import { BodyDials } from "@/components/film/sound-fields";
 import { ImageActions, useImageActions } from "@/components/studio/media-card";
-import { VoicePicker } from "@/components/studio/timeline/panels";
+import { VoicePicker } from "@/components/studio/voice-picker";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
