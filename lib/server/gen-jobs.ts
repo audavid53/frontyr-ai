@@ -7,7 +7,7 @@ import { dbError, must, rpc, supa } from "./supabase";
 // Credits are charged when the provider accepts the job and refunded once if it fails.
 // Without Supabase (local dev) jobs live in memory.
 
-export type GenKind = "tripo_model" | "tripo_rig" | "unimate" | "blender" | "voice";
+export type GenKind = "tripo_model" | "tripo_rig" | "unimate" | "blender" | "voice" | "voice_cast";
 export interface GenJob {
   id: string;
   user_id: string;

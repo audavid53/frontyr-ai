@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import { api } from "./api";
 
-export interface OwnVoice { id: string; name: string; source: "clone"; language: string; url: string }
+export interface OwnVoice { id: string; name: string; source: "clone" | "design"; language: string; url: string }
 
 /** The user's own voices, loaded once and shared by every picker. */
 export const useVoices = create<{ list: OwnVoice[] | null; load: () => void; add: (v: OwnVoice) => void; remove: (id: string) => Promise<void> }>((set, get) => ({

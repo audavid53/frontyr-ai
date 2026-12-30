@@ -4,7 +4,7 @@ import { api, ApiError } from "./api";
 import { isOwnVoice, type VoiceTune } from "./voice-tune";
 
 export interface Line { text: string; delivery?: string; voice: string; tune?: VoiceTune | { language?: string } }
-interface Job { id: string; status: "running" | "succeeded" | "failed"; url: string | null; error?: string }
+export interface Job { id: string; status: "running" | "succeeded" | "failed"; url: string | null; error?: string }
 
 export const canSpeak = (c: { audio: boolean; voices: boolean }, voice: string | undefined) => (isOwnVoice(voice) ? c.voices : c.audio);
 export const lineCost = (prices: { audioVoice: number; voiceLine: number } | null, voice: string | undefined) => (isOwnVoice(voice) ? (prices?.voiceLine ?? 0) : (prices?.audioVoice ?? 1));
@@ -15,7 +15,12 @@ const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 export async function speakLine(line: Line): Promise<string> {
   const { text, delivery = "", voice, tune } = line;
   if (!isOwnVoice(voice)) return (await api<{ url: string }>("/api/ai/audio", { kind: "voice", text, delivery, voice })).url;
-  let { job } = await api<{ job: Job }>("/api/voices/speak", { text, delivery, voice, tune });
+  const { job } = await api<{ job: Job }>("/api/voices/speak", { text, delivery, voice, tune });
+  return finished(job);
+}
+
+/** Looks at a voice job until it is done, and gives the sound. */
+export async function finished(job: Job): Promise<string> {
   // The first line after a quiet spell also waits for the worker to start.
   const until = Date.now() + 8 * 60_000;
   let misses = 0;

@@ -7,7 +7,7 @@ import { dbError, must } from "./supabase";
 // The user's own voices. A clone starts from a recording in which the speaker agrees, reading words picked a
 // moment ago, so an old recording of somebody else does not pass. Only the owner can list, use or delete a voice.
 
-export interface Voice { id: string; user_id: string; name: string; source: "clone"; ref_path: string; language: string; consent: string; created_at: string }
+export interface Voice { id: string; user_id: string; name: string; source: "clone" | "design"; ref_path: string; language: string; description: string; consent: string; created_at: string }
 export const publicVoice = (v: Voice) => ({ id: v.id, name: v.name, source: v.source, language: v.language, url: `/media/${v.ref_path}` });
 export type PublicVoice = ReturnType<typeof publicVoice>;
 
@@ -39,6 +39,9 @@ export async function addVoice(v: Omit<Voice, "created_at">) {
   const { error } = await must().from("voices").insert(v);
   dbError(error);
 }
+
+/** Where the casting worker's takes are stored. Nobody can upload to it, so a take is never somebody's real voice. */
+export const isTake = (path: string) => /^[^/]+\/voice-cast\/[^/]+$/.test(path);
 
 export async function dropVoice(userId: string, id: string) {
   const { error } = await must().from("voices").delete().eq("id", id).eq("user_id", userId);

@@ -28,6 +28,8 @@ export const PRICES = {
   audioSfx: 1,
   /** A line in the user's own voice: a second or two of GPU time, far under one credit, so it is free within limits. */
   voiceLine: 0,
+  /** One take of a voice made from a description. */
+  voiceCast: 0,
   /** Tripo model (image to 3D with texture, about $0.20–0.30), and auto-rig ($0.25) */
   model3d: 8,
   rig3d: 7,

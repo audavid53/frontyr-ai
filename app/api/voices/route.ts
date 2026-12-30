@@ -3,8 +3,8 @@ import { transcribe } from "@/lib/ai/openai";
 import { features } from "@/lib/server/env";
 import { errorResponse, HttpError, json, readBody, requireUser } from "@/lib/server/http";
 import { limit } from "@/lib/server/ratelimit";
-import { mediaKey, putObject, removeObject } from "@/lib/server/storage";
-import { addVoice, listVoices, publicVoice, readWords, signWords } from "@/lib/server/voices";
+import { mediaKey, ownPath, putObject, removeObject } from "@/lib/server/storage";
+import { addVoice, isTake, listVoices, publicVoice, readWords, signWords } from "@/lib/server/voices";
 import { consentScript, heardConsent, LANGUAGE_IDS, pickWords, readWav } from "@/lib/voice-tune";
 
 export const maxDuration = 60;
@@ -12,6 +12,8 @@ export const maxDuration = 60;
 const Body = z.discriminatedUnion("step", [
   // The words to read, good for twenty minutes.
   z.object({ step: z.literal("script") }),
+  // One of the takes made from a description.
+  z.object({ step: z.literal("keep"), name: z.string().trim().min(1).max(60), language: z.enum(LANGUAGE_IDS).default("en"), take: z.string().max(300), description: z.string().max(500) }),
   // The recording, as a mono WAV.
   z.object({ step: z.literal("save"), name: z.string().trim().min(1).max(60), language: z.enum(LANGUAGE_IDS).default("en"), token: z.string().max(1000), wav: z.string().max(5_000_000), agreed: z.literal(true) }),
 ]);
@@ -35,9 +37,17 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const user = await owner();
+    const b = await readBody(req, Body);
+    if (b.step !== "script" && (await listVoices(user.id)).length >= 50) throw new HttpError(409, "You have 50 voices. Delete one to make room.");
+    if (b.step === "keep") {
+      const path = ownPath(b.take, user.id);
+      if (!isTake(path)) throw new HttpError(400, "Pick one of the takes. To use a recording, copy a real voice instead.");
+      const voice = { id: `vo_${crypto.randomUUID()}`, user_id: user.id, name: b.name, source: "design" as const, ref_path: path, language: b.language, description: b.description, consent: "" };
+      await addVoice(voice);
+      return json({ voice: publicVoice({ ...voice, created_at: "" }) });
+    }
     // Without a transcript there is no way to hear that the speaker agreed.
     if (!features.ai) throw new HttpError(501, "Cloning needs OPENAI_API_KEY on the server, to check that the speaker agreed.");
-    const b = await readBody(req, Body);
     if (b.step === "script") {
       const words = pickWords();
       return json({ script: consentScript(words), token: await signWords(user.id, words) });
@@ -51,10 +61,9 @@ export async function POST(req: Request) {
     if (info.seconds > 60) throw new HttpError(400, "Keep the recording under a minute.");
     const heard = await transcribe(bytes, "voice.wav");
     if (!heardConsent(heard, words)) throw new HttpError(422, "We could not hear the whole text in this recording. Read all of it, including today's words, somewhere quiet.");
-    if ((await listVoices(user.id)).length >= 50) throw new HttpError(409, "You have 50 voices. Delete one to make room.");
     const path = mediaKey(user.id, "voice-ref", "wav");
     await putObject(path, bytes, "audio/wav");
-    const voice = { id: `vo_${crypto.randomUUID()}`, user_id: user.id, name: b.name, source: "clone" as const, ref_path: path, language: b.language, consent: heard.slice(0, 1000) };
+    const voice = { id: `vo_${crypto.randomUUID()}`, user_id: user.id, name: b.name, source: "clone" as const, ref_path: path, language: b.language, description: "", consent: heard.slice(0, 1000) };
     try {
       await addVoice(voice);
     } catch (e) {

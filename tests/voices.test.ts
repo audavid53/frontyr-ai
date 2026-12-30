@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { consentScript, heardConsent, isOwnVoice, performance, pickWords, readWav, writeWav } from "@/lib/voice-tune";
 import { voiceError } from "@/lib/server/workers";
-import { readWords, signWords } from "@/lib/server/voices";
+import { isTake, readWords, signWords } from "@/lib/server/voices";
 
 describe("the agreement", () => {
   const words = ["river", "mango", "silver"];
@@ -48,6 +48,12 @@ describe("recordings", () => {
     expect(readWav(wav)).toBeNull();
     expect(readWav(new Uint8Array(10))).toBeNull();
   });
+});
+
+it("keeps only takes the casting worker made, never an upload", () => {
+  expect(isTake("google_1/voice-cast/a.mp3")).toBe(true);
+  expect(isTake("google_1/audio/a.mp3")).toBe(false);
+  expect(isTake("google_1/audio/voice-cast/a.mp3")).toBe(false);
 });
 
 it("shows only the worker messages written for people", () => {

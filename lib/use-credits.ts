@@ -14,6 +14,8 @@ interface CreditsState {
   /** The user's own voices can speak, and new ones can be cloned. */
   voices: boolean;
   cloning: boolean;
+  /** New voices can be made from a description. */
+  casting: boolean;
   tripo: boolean;
   motion: { unimate: boolean; blender: boolean };
   prices: { image: number; imageSeedream: number; imageNanoBanana: number; imageGpt: number; audioVoice: number; audioSfx: number; voiceLine: number; model3d: number; rig3d: number; motionUnimate: number; motionBlender: number; videoPerSecond: Record<string, number> } | null;
@@ -29,13 +31,14 @@ export const useCreditsStore = create<CreditsState>((set) => ({
   audio: false,
   voices: false,
   cloning: false,
+  casting: false,
   tripo: false,
   motion: { unimate: false, blender: false },
   prices: null,
   refresh: () => {
     fetch("/api/credits", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && set({ balance: d.balance, video: d.video, videoOptions: d.videoOptions ?? [], images: d.images ?? { seedream: false, "nano-banana": false, "gpt-image": false }, billing: !!d.billing, audio: !!d.audio, voices: !!d.voices, cloning: !!d.cloning, tripo: !!d.tripo, motion: d.motion ?? { unimate: false, blender: false }, prices: d.prices }))
+      .then((d) => d && set({ balance: d.balance, video: d.video, videoOptions: d.videoOptions ?? [], images: d.images ?? { seedream: false, "nano-banana": false, "gpt-image": false }, billing: !!d.billing, audio: !!d.audio, voices: !!d.voices, cloning: !!d.cloning, casting: !!d.casting, tripo: !!d.tripo, motion: d.motion ?? { unimate: false, blender: false }, prices: d.prices }))
       .catch(() => {});
   },
 }));

@@ -1,9 +1,9 @@
 "use client";
 // Choosing, tuning and making a character's voice.
 import { useEffect, useRef, useState } from "react";
-import { CircleNotch, Microphone, Play, Plus, Stop, Trash, UploadSimple } from "@phosphor-icons/react";
+import { CircleNotch, Microphone, Play, Plus, Sparkle, Stop, Trash, UploadSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
+import { Chip, Segmented } from "@/components/ui/chip";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
@@ -11,15 +11,16 @@ import { useProjects } from "@/lib/store";
 import type { Character } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
 import { useVoices, type OwnVoice } from "@/lib/use-voices";
-import { speakLine } from "@/lib/voice-line";
+import { finished, speakLine, type Job } from "@/lib/voice-line";
 import { isOwnVoice, TUNE_DEFAULTS, VOICE_LANGUAGES, writeWav, type VoiceTune } from "@/lib/voice-tune";
+import { cn } from "@/lib/utils";
 import { DEFAULT_VOICE, ELEVEN_VOICES } from "@/lib/voices";
 
 const languageName = (id: string | undefined) => VOICE_LANGUAGES.find((l) => l.id === id)?.name ?? "English";
 
 /** The user's own voices first, then the stock ones. */
 export function VoicePicker({ value, onChange, color }: { value?: string; onChange: (id: string) => void; color: string }) {
-  const { voices, cloning } = useCredits();
+  const { voices, cloning, casting } = useCredits();
   const { list, load } = useVoices();
   const [making, setMaking] = useState(false);
   useEffect(() => { if (voices) load(); }, [voices, load]);
@@ -27,10 +28,10 @@ export function VoicePicker({ value, onChange, color }: { value?: string; onChan
   return (
     <>
       <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-        {cloning ? (
+        {cloning || casting ? (
           <Chip className="h-auto shrink-0 flex-col items-start py-1.5" color={color} onClick={() => setMaking(true)}>
             <span className="flex items-center gap-1 text-[12px] font-extrabold"><Plus weight="bold" className="size-3" /> New voice</span>
-            <span className="text-[10px] font-semibold opacity-75">copy a real one</span>
+            <span className="text-[10px] font-semibold opacity-75">describe or copy</span>
           </Chip>
         ) : null}
         {(list ?? []).map((v) => (
@@ -47,8 +48,8 @@ export function VoicePicker({ value, onChange, color }: { value?: string; onChan
         ))}
       </div>
       {gone ? <p className="mt-1.5 text-xs text-red-600">This character&apos;s voice was deleted. Pick another.</p> : null}
-      <Sheet open={making} onClose={() => setMaking(false)} title="Copy a voice">
-        {making ? <NewVoice onDone={(v) => { onChange(v.id); setMaking(false); }} /> : null}
+      <Sheet open={making} onClose={() => setMaking(false)} title="New voice">
+        {making ? <NewVoice cloning={cloning} casting={casting} onDone={(v) => { onChange(v.id); setMaking(false); }} /> : null}
       </Sheet>
     </>
   );
@@ -125,7 +126,79 @@ const base64 = (b: Uint8Array) => {
   return btoa(s);
 };
 
-function NewVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
+function NewVoice({ cloning, casting, onDone }: { cloning: boolean; casting: boolean; onDone: (v: OwnVoice) => void }) {
+  const [how, setHow] = useState<"describe" | "copy">(casting ? "describe" : "copy");
+  return (
+    <div className="space-y-4">
+      {cloning && casting ? <Segmented value={how} onChange={setHow} options={[{ value: "describe", label: "Describe it" }, { value: "copy", label: "Copy a real one" }]} /> : null}
+      {how === "describe" ? <CastVoice onDone={onDone} /> : <CopyVoice onDone={onDone} />}
+    </div>
+  );
+}
+
+const EXAMPLES = ["A tired old fisherman, low and gravelly", "A cheeky ten-year-old girl who talks fast", "A calm, warm narrator in her forties", "A pompous king with a booming voice"];
+
+function CastVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
+  const [words, setWords] = useState("");
+  const [cast, setCast] = useState<{ words: string; takes: { id: string; url?: string; failed?: string }[] } | null>(null);
+  const [pick, setPick] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => void (open.current = false); }, []);
+  const waiting = cast?.takes.some((t) => !t.url && !t.failed);
+  const make = async () => {
+    setBusy(true);
+    try {
+      const { jobs } = await api<{ jobs: Job[] }>("/api/voices/cast", { description: words.trim() });
+      setPick("");
+      setCast({ words: words.trim(), takes: jobs.map((j) => ({ id: j.id })) });
+      const put = (id: string, t: { url?: string; failed?: string }) => open.current && setCast((c) => c && { ...c, takes: c.takes.map((x) => (x.id === id ? { ...x, ...t } : x)) });
+      for (const j of jobs) finished(j).then((url) => put(j.id, { url }), (e) => put(j.id, { failed: e instanceof Error ? e.message : "This take failed." }));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "The voices could not be made.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const keep = async () => {
+    if (!cast || !pick) return;
+    setBusy(true);
+    try {
+      const { voice } = await api<{ voice: OwnVoice }>("/api/voices", { step: "keep", name: name.trim(), take: pick, description: cast.words });
+      useVoices.getState().add(voice);
+      toast(`${voice.name} is ready.`, "success");
+      onDone(voice);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "The voice could not be kept.", "error");
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-4 pb-2">
+      <textarea aria-label="Describe the voice" placeholder="Who is speaking, and how do they sound?" rows={3} maxLength={500} value={words} onChange={(e) => setWords(e.target.value)} className="w-full resize-none rounded-[20px] border border-border p-4 text-[15px] font-semibold outline-none focus:border-brand-400" />
+      <div className="flex flex-wrap gap-1.5">
+        {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setWords(x)} className="rounded-full bg-muted px-3 py-1.5 text-xs font-semibold hover:bg-brand-100">{x}</button>)}
+      </div>
+      <Button variant={cast ? "soft" : "primary"} className="w-full" disabled={words.trim().length < 3 || busy || waiting} onClick={() => void make()}>{waiting ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {waiting ? "Casting…" : cast ? "Try three more" : "Hear three voices"}</Button>
+      {waiting ? <p className="text-[11.5px] text-muted-foreground">The first voices after a quiet spell can take a minute or two.</p> : null}
+      {cast?.takes.map((t, i) => (
+        <label key={t.id} className={cn("flex items-center gap-3 rounded-[20px] border-2 p-2.5", pick && pick === t.url ? "border-brand-500 bg-brand-50" : "border-border")}>
+          <input type="radio" name="take" aria-label={`Voice ${i + 1}`} disabled={!t.url} checked={!!t.url && pick === t.url} onChange={() => t.url && setPick(t.url)} className="size-4 accent-[var(--brand-500)]" />
+          {t.url ? <audio controls src={t.url} className="h-10 min-w-0 flex-1" /> : <span className="flex h-10 items-center gap-2 text-xs font-semibold text-muted-foreground">{t.failed ?? <><CircleNotch weight="bold" className="animate-spin" /> Voice {i + 1}</>}</span>}
+        </label>
+      ))}
+      {pick ? (
+        <>
+          <input aria-label="Name of the voice" placeholder="Name this voice" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} className="h-11 w-full rounded-2xl border border-border px-4 text-sm font-semibold outline-none focus:border-brand-400" />
+          <Button variant="primary" className="w-full" disabled={!name.trim() || busy} onClick={() => void keep()}>Use this voice</Button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function CopyVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
   const [read, setRead] = useState<{ script: string; token: string } | null>(null);
   const [failed, setFailed] = useState("");
   const [name, setName] = useState("");
