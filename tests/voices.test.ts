@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { consentScript, heardConsent, isOwnVoice, performance, pickWords, readWav, writeWav } from "@/lib/voice-tune";
+import { consentScript, heardConsent, isOwnVoice, performance, pickWords, readWav, soundsNigerian, writeWav } from "@/lib/voice-tune";
 import { voiceError } from "@/lib/server/workers";
 import { isTake, readWords, signWords } from "@/lib/server/voices";
 
@@ -86,4 +86,24 @@ describe("speaking a line", () => {
     expect(await speakLine({ text: "Hi", voice: "JBFqnCBsd6RMkjVDRZzb" })).toBe("/media/b.mp3");
     expect(net.mock.calls[0][0]).toBe("/api/ai/audio");
   });
+});
+
+describe("a character's voice in a film", () => {
+  it("takes away recordings in the old voice, and only those", async () => {
+    const { setVoice } = await import("@/lib/film/film");
+    const line = (id: string, who: string, more = {}) => ({ id, kind: "voice", text: "Hi", at: 0, dur: 1, volume: 1, who, url: "/media/x", ...more });
+    const audio = [line("a", "e1"), line("b", "e2"), line("c", "e1", { voice: "own" }), { ...line("d", "e1"), kind: "effect" }];
+    const p = { characters: [{ id: "ada" }, { id: "tobi" }], film: { scenes: [{ anim: { elements: [{ id: "e1", refId: "ada" }, { id: "e2", refId: "tobi" }], audio } }] } } as never;
+    setVoice(p, "ada", "vo_1");
+    expect(audio.map((a) => !!a.url)).toEqual([false, true, true, true]);
+    audio[0].url = "/media/y";
+    setVoice(p, "ada", "vo_1");
+    expect(audio[0].url).toBe("/media/y");
+  });
+});
+
+it("gives a voice described as Nigerian the Nigerian model", () => {
+  expect(soundsNigerian("a warm Nigerian auntie, playful")).toBe(true);
+  expect(soundsNigerian("market trader from Lagos")).toBe(true);
+  expect(soundsNigerian("a gruff Scottish captain")).toBe(false);
 });

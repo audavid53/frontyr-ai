@@ -1,25 +1,24 @@
 "use client";
 // Choosing, tuning and making a character's voice.
 import { useEffect, useRef, useState } from "react";
-import { CircleNotch, Microphone, Play, Plus, Sparkle, Stop, Trash, UploadSimple } from "@phosphor-icons/react";
+import { CircleNotch, Microphone, Play, Plus, Sparkle, SpeakerHigh, Stop, Trash, UploadSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Chip, Segmented } from "@/components/ui/chip";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
-import { useProjects } from "@/lib/store";
 import type { Character } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
 import { useVoices, type OwnVoice } from "@/lib/use-voices";
-import { finished, speakLine, type Job } from "@/lib/voice-line";
-import { isOwnVoice, TUNE_DEFAULTS, VOICE_LANGUAGES, writeWav, type VoiceTune } from "@/lib/voice-tune";
+import { canSpeak, finished, lineCost, NO_VOICE, speakLine, type Job } from "@/lib/voice-line";
+import { isOwnVoice, TUNE_DEFAULTS, VOICE_LANGUAGES, soundsNigerian, writeWav, type VoiceTune } from "@/lib/voice-tune";
 import { cn } from "@/lib/utils";
 import { DEFAULT_VOICE, ELEVEN_VOICES } from "@/lib/voices";
 
 const languageName = (id: string | undefined) => VOICE_LANGUAGES.find((l) => l.id === id)?.name ?? "English";
 
 /** The user's own voices first, then the stock ones. */
-export function VoicePicker({ value, onChange, color }: { value?: string; onChange: (id: string) => void; color: string }) {
+export function VoicePicker({ value, onChange, color, plain }: { value?: string; onChange: (id: string) => void; color: string; /** Making a new one has its own button nearby. */ plain?: boolean }) {
   const { voices, cloning, casting } = useCredits();
   const { list, load } = useVoices();
   const [making, setMaking] = useState(false);
@@ -28,7 +27,7 @@ export function VoicePicker({ value, onChange, color }: { value?: string; onChan
   return (
     <>
       <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-        {cloning || casting ? (
+        {!plain && (cloning || casting) ? (
           <Chip className="h-auto shrink-0 flex-col items-start py-1.5" color={color} onClick={() => setMaking(true)}>
             <span className="flex items-center gap-1 text-[12px] font-extrabold"><Plus weight="bold" className="size-3" /> New voice</span>
             <span className="text-[10px] font-semibold opacity-75">describe or copy</span>
@@ -68,26 +67,13 @@ function Dial({ label, low, high, value, min, max, onDone }: { label: string; lo
 }
 
 /** How an own voice performs for this character. Stock voices have none of these. */
-export function VoiceDials({ projectId, c }: { projectId: string; c: Character }) {
-  const update = useProjects((s) => s.update);
+export function VoiceDials({ c, onTune }: { c: Character; onTune: (t: VoiceTune) => void }) {
   const { list, remove } = useVoices();
-  const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const voice = list?.find((v) => v.id === c.elevenVoice);
   if (!voice) return null;
   const tune = c.voiceTune ?? {};
-  const set = (t: VoiceTune) => update(projectId, (d) => { const x = d.characters.find((y) => y.id === c.id); if (x) x.voiceTune = { ...x.voiceTune, ...t }; });
-  const listen = async () => {
-    setBusy(true);
-    try {
-      const url = await speakLine({ text: `Hello, I am ${c.name}. This is how I sound.`, voice: voice.id, tune });
-      await new Audio(url).play();
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "The voice could not speak.", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const set = onTune;
   return (
     <div className="mt-2 rounded-[20px] bg-black/[0.03] p-3">
       <Dial label="Emotion" low="Calm" high="Dramatic" value={tune.emotion ?? TUNE_DEFAULTS.emotion} min={0.25} max={1.5} onDone={(emotion) => set({ emotion })} />
@@ -100,14 +86,77 @@ export function VoiceDials({ projectId, c }: { projectId: string; c: Character }
         </select>
       </label>
       <div className="mt-3 flex gap-2">
-        <Button size="sm" variant="primary" disabled={busy} onClick={() => void listen()}>{busy ? <CircleNotch weight="bold" className="animate-spin" /> : <Play weight="fill" />} {busy ? "Speaking…" : "Hear it"}</Button>
+        <HearVoice c={c} />
         <Button size="sm" variant="ghost" className="ml-auto text-red-600" onClick={() => {
           if (!sure) return setSure(true);
           remove(voice.id).then(() => toast("The voice and its recording are deleted.", "success")).catch((e) => toast(e instanceof Error ? e.message : "The voice could not be deleted.", "error"));
         }} onBlur={() => setSure(false)}><Trash weight="bold" /> {sure ? "Delete for good?" : "Delete voice"}</Button>
       </div>
-      {busy ? <p className="mt-2 text-[11.5px] text-muted-foreground">The first line after a quiet spell can take a minute or two while the voice wakes up.</p> : null}
     </div>
+  );
+}
+
+/** The character says who they are, in the voice and with the settings they have now. */
+function HearVoice({ c }: { c: Character }) {
+  const credits = useCredits();
+  const [busy, setBusy] = useState(false);
+  const voice = c.elevenVoice ?? DEFAULT_VOICE;
+  const cost = lineCost(credits.prices, voice);
+  const listen = async () => {
+    setBusy(true);
+    try {
+      const url = await speakLine({ text: `Hello, I am ${c.name}. This is how I sound.`, voice, tune: c.voiceTune });
+      await new Audio(url).play();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "The voice could not speak.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="flex min-w-0 flex-col items-start">
+      <Button size="sm" variant="primary" disabled={busy || !canSpeak(credits, voice)} onClick={() => void listen()}>{busy ? <CircleNotch weight="bold" className="animate-spin" /> : <Play weight="fill" />} {busy ? "Speaking…" : `Hear it${cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}`}</Button>
+      {busy && isOwnVoice(voice) ? <span className="mt-1.5 text-[11.5px] leading-snug text-muted-foreground">The first line after a quiet spell can take a minute or two while the voice wakes up.</span> : null}
+    </span>
+  );
+}
+
+/** On a card: whose voice they have. */
+export function VoiceTag({ c }: { c: Character }) {
+  const { voices } = useCredits();
+  const { list, load } = useVoices();
+  useEffect(() => { if (voices) load(); }, [voices, load]);
+  const name = (list ?? []).find((v) => v.id === c.elevenVoice)?.name ?? ELEVEN_VOICES.find((v) => v.id === c.elevenVoice)?.name;
+  return <span className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-muted-foreground"><SpeakerHigh weight="fill" className="size-3.5 shrink-0" /> <span className="truncate">{name ?? (c.elevenVoice ? "Own voice" : "No voice chosen")}</span></span>;
+}
+
+/** The voice of one character: which one it is, hearing it, making one for them, choosing another and tuning it. */
+export function CharacterVoice({ c, onVoice, onTune }: { c: Character; onVoice: (id: string) => void; onTune: (t: VoiceTune) => void }) {
+  const { cloning, casting, audio, voices } = useCredits();
+  const list = useVoices((s) => s.list);
+  const [making, setMaking] = useState(false);
+  const own = list?.find((v) => v.id === c.elevenVoice);
+  const stock = ELEVEN_VOICES.find((v) => v.id === (c.elevenVoice ?? DEFAULT_VOICE));
+  const can = cloning || casting;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-extrabold">{own?.name ?? stock?.name ?? "No voice"}</span>
+          <span className="block text-xs font-semibold text-muted-foreground">{own ? `Your own voice, ${languageName(c.voiceTune?.language ?? own.language)}` : stock ? `Ready-made, ${stock.note}` : "Make one or choose one below"}</span>
+        </span>
+        {own || !stock ? null : <HearVoice c={c} />}
+      </div>
+      <Button variant="soft" className="mt-3 w-full" disabled={!can} onClick={() => setMaking(true)}><Plus weight="bold" /> Create a voice for {c.name}</Button>
+      <p className="mb-3 mt-1.5 text-xs leading-snug text-muted-foreground">{can ? (cloning && casting ? "Describe how they sound, or copy a real person who agrees to it." : casting ? "Describe how they sound." : "Copy a real person who agrees to it.") : "Making voices is not set up on this server yet."}</p>
+      <h4 className="mb-1.5 text-xs font-extrabold">Or choose one</h4>
+      <VoicePicker plain value={c.elevenVoice} color={c.color} onChange={onVoice} />
+      {!audio && !voices ? <p className="mt-1.5 text-xs text-muted-foreground">{NO_VOICE}</p> : null}
+      <VoiceDials key={c.id} c={c} onTune={onTune} />
+      <Sheet open={making} onClose={() => setMaking(false)} title={`A voice for ${c.name}`}>
+        {making ? <NewVoice cloning={cloning} casting={casting} words={c.voice} name={c.name} onDone={(v) => { onVoice(v.id); setMaking(false); }} /> : null}
+      </Sheet>
+    </>
   );
 }
 
@@ -126,23 +175,23 @@ const base64 = (b: Uint8Array) => {
   return btoa(s);
 };
 
-function NewVoice({ cloning, casting, onDone }: { cloning: boolean; casting: boolean; onDone: (v: OwnVoice) => void }) {
+function NewVoice({ cloning, casting, words = "", name = "", onDone }: { cloning: boolean; casting: boolean; /** What is already known about the character. */ words?: string; name?: string; onDone: (v: OwnVoice) => void }) {
   const [how, setHow] = useState<"describe" | "copy">(casting ? "describe" : "copy");
   return (
     <div className="space-y-4">
       {cloning && casting ? <Segmented value={how} onChange={setHow} options={[{ value: "describe", label: "Describe it" }, { value: "copy", label: "Copy a real one" }]} /> : null}
-      {how === "describe" ? <CastVoice onDone={onDone} /> : <CopyVoice onDone={onDone} />}
+      {how === "describe" ? <CastVoice words={words} name={name} onDone={onDone} /> : <CopyVoice onDone={onDone} />}
     </div>
   );
 }
 
 const EXAMPLES = ["A tired old fisherman, low and gravelly", "A cheeky ten-year-old girl who talks fast", "A calm, warm narrator in her forties", "A pompous king with a booming voice"];
 
-function CastVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
-  const [words, setWords] = useState("");
+function CastVoice({ words: known, name: called, onDone }: { words: string; name: string; onDone: (v: OwnVoice) => void }) {
+  const [words, setWords] = useState(known.slice(0, 500));
   const [cast, setCast] = useState<{ words: string; takes: { id: string; url?: string; failed?: string }[] } | null>(null);
   const [pick, setPick] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(called);
   const [busy, setBusy] = useState(false);
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => void (open.current = false); }, []);
@@ -165,7 +214,7 @@ function CastVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
     if (!cast || !pick) return;
     setBusy(true);
     try {
-      const { voice } = await api<{ voice: OwnVoice }>("/api/voices", { step: "keep", name: name.trim(), take: pick, description: cast.words });
+      const { voice } = await api<{ voice: OwnVoice }>("/api/voices", { step: "keep", name: name.trim(), language: soundsNigerian(cast.words) ? "en-ng" : "en", take: pick, description: cast.words });
       useVoices.getState().add(voice);
       toast(`${voice.name} is ready.`, "success");
       onDone(voice);
@@ -202,7 +251,8 @@ function CopyVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
   const [read, setRead] = useState<{ script: string; token: string } | null>(null);
   const [failed, setFailed] = useState("");
   const [name, setName] = useState("");
-  const [language, setLanguage] = useState("en");
+  // The Nigerian model keeps a Nigerian speaker's accent; the standard one flattens it.
+  const [language, setLanguage] = useState(() => (Intl.DateTimeFormat().resolvedOptions().timeZone === "Africa/Lagos" ? "en-ng" : "en"));
   const [agreed, setAgreed] = useState(false);
   const [clip, setClip] = useState<{ wav: Uint8Array; url: string; seconds: number } | null>(null);
   const [recorder, setRecorder] = useState<MediaRecorder | null>(null);

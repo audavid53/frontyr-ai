@@ -13,6 +13,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "public/scene/worker.js",
+    "public/voice/**",
     // The rig's own file, kept as it came.
     "lib/momentum/engine.js",
   ]),

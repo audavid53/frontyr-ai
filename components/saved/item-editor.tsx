@@ -2,9 +2,8 @@
 // One thing from the library: its picture, its name, its words, and for a character the body and the voice.
 import { useState } from "react";
 import { Trash } from "@phosphor-icons/react";
-import { BodyDials } from "@/components/film/sound-fields";
 import { ImageActions, useImageActions } from "@/components/studio/media-card";
-import { VoicePicker } from "@/components/studio/voice-picker";
+import { CharacterSettings } from "@/components/studio/character-settings";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
@@ -25,12 +24,19 @@ export function ItemEditor({ item, onGone }: { item: Saved; onGone: () => void }
       else if (d.kind === "place") d.place.name = name;
       else d.scene.name = name;
     });
-  return (
-    <div className="space-y-3">
-      <SavedPicture item={item} whole className={item.kind === "character" ? "h-60 w-full rounded-[24px]" : "aspect-video w-full rounded-[24px]"} />
+  const looks = (
+    <>
+      <SavedPicture item={item} whole className={item.kind === "character" ? "h-60 w-full rounded-[24px] md:h-80" : "aspect-video w-full rounded-[24px]"} />
       {item.kind === "scene" ? null : <Picture item={item} />}
       <label className="block"><span className={LABEL}>Name</span><Input defaultValue={item.name} maxLength={60} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== item.name && rename(e.target.value.trim())} /></label>
-      {item.kind === "character" ? <Person item={item} /> : item.kind === "place" ? (
+    </>
+  );
+  return (
+    <div className="space-y-3">
+      {item.kind === "character" ? (
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[280px_minmax(0,1fr)]"><div className="space-y-3 md:sticky md:top-0">{looks}</div><Person item={item} /></div>
+      ) : looks}
+      {item.kind === "character" ? null : item.kind === "place" ? (
         <Words label="What it is" value={item.place.description} onDone={(v) => change(item.id, (d) => { if (d.kind === "place") { if (!d.place.prompt || d.place.prompt === d.place.description) d.place.prompt = v; d.place.description = v; } })} />
       ) : (
         <p className="text-sm leading-relaxed text-muted-foreground">{[item.scene.summary, `${item.scene.beats.length} ${item.scene.beats.length === 1 ? "beat" : "beats"}`, item.characters.length ? `With ${item.characters.map((c) => c.name).join(", ")}` : "", item.place ? `At ${item.place.name}` : ""].filter(Boolean).map((s) => s.replace(/[.\s]+$/, "")).join(". ")}.</p>
@@ -69,29 +75,8 @@ function Picture({ item }: { item: SavedCharacter | SavedPlace }) {
 
 function Person({ item }: { item: SavedCharacter }) {
   const change = useLibrary((s) => s.change);
-  const c = item.character;
   const set = (fn: (x: SavedCharacter["character"]) => void) => change(item.id, (d) => void (d.kind === "character" && fn(d.character)));
-  return (
-    <>
-      <Words label="What they look like" value={c.appearance} onDone={(v) => set((x) => {
-        // The prompt for pictures follows the words until somebody writes one of their own.
-        if (!x.prompt || x.prompt === x.appearance || x.prompt === x.name) x.prompt = v;
-        if (x.description === x.appearance) x.description = v;
-        x.appearance = v;
-      })} />
-      <Words label="Clothes" value={c.clothes ?? ""} onDone={(v) => set((x) => void (x.clothes = v))} />
-      <Words label="Personality" value={c.personality} onDone={(v) => set((x) => void (x.personality = v))} />
-      <Words label="How they move" value={c.moves ?? ""} onDone={(v) => set((x) => void (x.moves = v))} />
-      <div className="rounded-[24px] bg-muted p-4">
-        <h3 className="mb-1 text-sm font-extrabold">Body</h3>
-        <BodyDials value={c.body ?? {}} onDone={(b) => set((x) => void (x.body = { ...x.body, ...b }))} />
-      </div>
-      <div className="px-4">
-        <h3 className="-ml-4 mb-2 text-sm font-extrabold">Voice</h3>
-        <VoicePicker value={c.elevenVoice} color={c.color} onChange={(id) => set((x) => void (x.elevenVoice = id))} />
-      </div>
-    </>
-  );
+  return <CharacterSettings c={item.character} set={set} onBody={(b) => set((x) => void (x.body = { ...x.body, ...b }))} onVoice={(id) => set((x) => void (x.elevenVoice = id))} onTune={(t) => set((x) => void (x.voiceTune = { ...x.voiceTune, ...t }))} />;
 }
 
 const Words = ({ label, value, onDone }: { label: string; value: string; onDone: (v: string) => void }) => (
