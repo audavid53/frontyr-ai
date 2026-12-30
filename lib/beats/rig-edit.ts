@@ -1,7 +1,7 @@
 // Directing a physical action by hand: pull one of six handles, or say "bigger", "snappier", "heavier".
 import type { Vec3 } from "@/lib/types";
 import { carry, foldOver } from "./rig";
-import { rotY } from "./engine";
+import { carried, rotY } from "./engine";
 import type { Beat, RigBall, RigMove, RigPose, RigStage } from "./types";
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -21,7 +21,7 @@ const within = (from: Vec3, p: Vec3, most: number, least = 0): Vec3 => {
 };
 
 /** A handle of one drawing pulled by `d` body heights, in the beat's axes. `top` is the body as it flies at the highest moment. */
-export function pullRig(r: RigMove, stage: RigStage, h: RigHandle, d: Vec3, weight: number, top?: { pose: RigPose; rise: number }): RigMove {
+export function pullRig(r: RigMove, stage: "start" | RigStage, h: RigHandle, d: Vec3, weight: number, top?: { pose: RigPose; rise: number }): RigMove {
   if (stage === "action" && r.air) {
     if (!top || h === "base") return r;
     // Higher in the air is a stronger push, so the landing stays where it was drawn.
@@ -76,8 +76,22 @@ export function nudge(b: Beat, how: Nudge): Beat {
     if (x.rig) x.rig = { ...x.rig, snap: r3(clamp(x.rig.snap + 0.25 * s, -0.8, 0.9)), holds: { ...x.rig.holds, windup: clamp((x.rig.holds?.windup ?? 1) + 2 * s, 0, 10) } };
     else x.secondary.amount = r3(clamp(x.secondary.amount + 0.2 * s, 0, 1));
     if (!x.rig && !x.poses) x.spacing = s > 0 ? "ease-out" : "ease-in-out";
-  } else if (x.rig) {
+  } else if (x.rig && !carried(x)) {
     const r = x.rig;
+    if (!r.air) {
+      // On the ground bigger is further from rest: the wind-up and the strongest moment both go on along their own way.
+      const more = (p: RigPose): RigPose => {
+        const q = { ...p };
+        for (const j of ["head", "handL", "handR"] as const) {
+          const rest = r.end[j].map((v, i) => v - r.end.hips[i]);
+          q[j] = put(j, p[j].map((v, i) => r3(p.hips[i] + rest[i] + (v - p.hips[i] - rest[i]) * (s > 0 ? 1.18 : 0.85))) as Vec3);
+        }
+        q.head = within(q.hips, q.head, 0.46, 0.26);
+        return q;
+      };
+      x.rig = { ...r, windup: more(r.windup), ...(r.action ? { action: more(r.action) } : {}), power: r3(clamp(r.power * (s > 0 ? 1.1 : 0.9), 0.3, 3)) };
+      return x;
+    }
     x.rig = { ...(r.air ? setDepth(r, depthOf(r) + 0.15 * s, x.weight) : r), power: r3(clamp(r.power * (s > 0 ? 1.22 : 0.82), 0.3, 3)) };
   } else {
     x.feeling = r3(clamp(x.feeling + 0.2 * s, 0, 1));

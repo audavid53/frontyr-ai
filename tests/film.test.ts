@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isForce } from "@/lib/beats/actions";
 import { applyStory } from "@/lib/film/apply";
 import { emptyFilm, fitLine, isBehind, newScene, sceneLength, setBody } from "@/lib/film/film";
 import { layOut, recut } from "@/lib/film/layout";
@@ -152,7 +153,7 @@ describe("the body of a character", () => {
   it("is set once and used in every scene", () => {
     const p = laid();
     const maya = p.characters.find((c) => c.name === "Maya")!;
-    const jump = (q: Project) => q.film!.scenes[0].anim.beats.find((b) => b.rig && b.el === q.film!.scenes[0].anim.elements.find((e) => e.refId === maya.id)!.id)!;
+    const jump = (q: Project) => q.film!.scenes[0].anim.beats.find((b) => isForce(b) && b.el === q.film!.scenes[0].anim.elements.find((e) => e.refId === maya.id)!.id)!;
     const light = jump(p).dur;
     setBody(p, maya.id, { mass: 1, squash: 1.8 });
     for (const s of p.film!.scenes) expect(s.anim.elements.find((e) => e.refId === maya.id)).toMatchObject({ mass: 1, squash: 1.8 });

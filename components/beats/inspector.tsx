@@ -8,7 +8,7 @@ import { toast } from "@/components/ui/toast";
 import { arrange, compose, COMPOSITION_INFO, review, SIZE_INFO } from "@/lib/beats/compose";
 import { easeByRole, suggest } from "@/lib/beats/direct";
 import { critique } from "@/lib/beats/critique";
-import { freeFrom, phases, setFree, spacingAt } from "@/lib/beats/engine";
+import { carried, freeFrom, phases, setFree, spacingAt } from "@/lib/beats/engine";
 import { EYES, MOUTHS, type EyesId, type MouthId } from "@/lib/beats/faces";
 import { MOVES, moveOf } from "@/lib/beats/moves";
 import { END_POSES } from "@/lib/beats/poses";
@@ -24,7 +24,9 @@ import { MANNERS } from "@/lib/beats/acting";
 import { measure } from "@/lib/beats/library";
 import { rephase, splitPoses } from "@/lib/beats/pose-tools";
 import { canReact, reactions } from "@/lib/beats/react";
-import { isAction, retime, rigBeat, rigFrom, strengthen } from "@/lib/beats/actions";
+import { isAction, retime, rigBeat } from "@/lib/beats/actions";
+import { written } from "@/lib/beats/by-hand";
+import { physical } from "@/lib/beats/physical";
 import { RIG_STAGE_LABEL } from "@/lib/beats/rig";
 import { depthOf, setDepth } from "@/lib/beats/rig-edit";
 import { useEditorApi, usePlayer, useView } from "./state";
@@ -128,17 +130,8 @@ function BeatFields({ beat: b }: { beat: Beat }) {
       ...(b.free || b.rig || isAction(v) ? { label: next.label, spacing: next.spacing, path: { shape: next.path, to: [...next.to], height: next.height, bend: 0 }, secondary: { ...b.secondary, amount: 0.6 }, arc: 0.6 } : {}),
     };
     const rest = { ...doc, beats: doc.beats.filter((x) => x.id !== b.id) };
-    const made = isAction(v) ? rigBeat(rest, { ...plain, text: `${next.label}. ${b.text}` }).map((x) => (x.id === b.id ? { ...x, text: b.text } : x)) : [plain];
+    const made = isAction(v) ? rigBeat(rest, { ...plain, text: `${next.label}. ${b.text}` }).map((x) => (x.id === b.id ? { ...x, text: b.text } : x)) : physical(rest, plain);
     edit((d) => void (d.beats = [...d.beats.filter((x) => x.id !== b.id), ...made]));
-    replay();
-  };
-  const canRig = !prop && !b.rig && !b.speech?.line && !m.gait && m.region === "body" && !["idle", "slide"].includes(b.move);
-  const toRig = () => {
-    const rig = rigFrom(compiled, b);
-    if (!rig) return;
-    const next: Beat = { ...structuredClone(b), rig, poses: undefined, free: undefined, keys: undefined, edits: undefined, turn: undefined, arc: undefined, path: { shape: "none", to: [0, 0, 0], height: 0, bend: 0 }, settle: { ...b.settle, pose: undefined } };
-    const strong = strengthen({ ...doc, beats: doc.beats.filter((x) => x.id !== b.id) }, next);
-    edit((d) => void (d.beats = d.beats.map((x) => (x.id === b.id ? strong : x))));
     replay();
   };
   const notes = useMemo(() => critique(compiled, b, aspect), [compiled, b, aspect]);
@@ -190,7 +183,9 @@ function BeatFields({ beat: b }: { beat: Beat }) {
         {b.reading ? <p className="mb-2 text-xs leading-snug text-foreground/80">{b.reading}</p> : null}
         {b.rig ? (
           <>
-            {b.rig.air ? <Slide label="Wind-up" value={depthOf(b.rig)} min={0} max={1} format={(v) => (v < 0.3 ? "Shallow" : v > 0.7 ? "Deep" : "Medium")} onLive={slide((x, v) => void (x.rig = setDepth(b.rig!, v, b.weight)))} onDone={settle} /> : null}
+            {b.rig.air ? <Slide label="Wind-up" value={depthOf(written(compiled, b))} min={0} max={1} format={(v) => (v < 0.3 ? "Shallow" : v > 0.7 ? "Deep" : "Medium")} onLive={slide((x, v) => void (x.rig = { ...setDepth(written(compiled, b), v, b.weight), auto: undefined }))} onDone={settle} /> : null}
+            {carried(b) || b.speech?.line ? <Slide label="Length" value={b.dur} min={0.1} max={Math.max(6, b.dur * 1.5)} format={(v) => `${v.toFixed(2)}s`} onLive={slide(stretch)} onDone={commit} /> : null}
+            {b.rig.again !== undefined ? <Slide label="Swings" value={b.rig.again} min={0} max={8} step={1} format={(v) => (v ? `${v + 1} times` : "Once")} onLive={slide((x, v) => void (x.rig!.again = v))} onDone={settle} /> : null}
             <Slide label="Power" value={b.rig.power} min={0.3} max={2.5} format={(v) => `${Math.round(v * 100)}%`} onLive={slide((x, v) => void (x.rig!.power = v))} onDone={settle} />
             <Slide label="Snap" value={b.rig.snap} min={-1} max={1} step={0.05} format={(v) => (v < -0.2 ? "Lingers" : v > 0.2 ? "Snappy" : "Even")} onLive={slide((x, v) => void (x.rig!.snap = v))} onDone={settle} />
           </>
@@ -204,11 +199,6 @@ function BeatFields({ beat: b }: { beat: Beat }) {
             {b.intent === "neutral" ? null : <Slide label="How much" value={b.feeling} min={0} max={1} format={(v) => `${Math.round(v * 100)}%`} onLive={slide((x, v) => void (x.feeling = v))} onDone={b.rig ? settle : commit} />}
             <Pick label="Drawings" value={String(b.on ?? "")} options={[{ value: "", label: "As the style has it" }, { value: "2", label: "New one every 2 frames" }, { value: "3", label: "Every 3, like a comic" }, { value: "4", label: "Every 4, very stepped" }]} onChange={(v) => (change((x) => void (x.on = v ? (Number(v) as 2 | 3 | 4) : undefined)), replay())} />
           </>
-        ) : null}
-        {canRig ? (
-          <Button size="sm" className="mt-2 w-full" onClick={toRig}>
-            Play it with physics
-          </Button>
         ) : null}
         {b.locks?.length ? <p className="pt-1 text-[11px] text-muted-foreground">Redo keeps: {b.locks.join(", ")}.</p> : null}
         <div className="flex gap-1 pt-2">
@@ -337,7 +327,7 @@ function BeatFields({ beat: b }: { beat: Beat }) {
         </div>
       </Section>
 
-      {b.free || b.poses || b.rig ? null : (
+      {b.free || b.poses || (b.rig && !carried(b)) ? null : (
       <Section title="Path" actions={tools("path", m.path !== "none")}>
         <Pick label="Shape" value={b.path.shape} options={PATHS.map((x) => ({ value: x, label: PATH_LABEL[x] }))} onChange={(v) => change((x) => void (x.path.shape = v))} />
         {b.catchBy ? null : (
@@ -496,7 +486,7 @@ function Reactions({ beat }: { beat: Beat }) {
           <li key={r.id} className="text-xs leading-snug">
             <p className="mb-1 font-medium">{r.text}</p>
             <div className="flex gap-1">
-              <Button size="sm" onClick={() => (edit((d) => void d.beats.push(r.beat)), drop(r.id), usePlayer.getState().seek(Math.max(0, r.beat.start - 0.5)))}>
+              <Button size="sm" onClick={() => (edit((d) => void d.beats.push(r.beat, ...(r.more ?? []))), drop(r.id), usePlayer.getState().seek(Math.max(0, r.beat.start - 0.5)))}>
                 Add
               </Button>
               <Button size="sm" variant="ghost" onClick={() => drop(r.id)}>
@@ -664,10 +654,10 @@ function ElementFields({ el }: { el: AnimElement }) {
 
 /* ───────────── shot ───────────── */
 
-function ShotFields({ shot: s }: { shot: Shot }) {
-  const { doc, compiled, aspect, edit, live, commit } = useEditorApi();
-  const change = (fn: (x: Shot) => void, frame = true) => {
-    // Rules other than "by hand" keep the camera worked out from what is chosen.
+/** Rules other than "by hand" keep the camera worked out from what is chosen. */
+function useShot(s: Shot) {
+  const { compiled, aspect, edit } = useEditorApi();
+  return (fn: (x: Shot) => void, frame = true) => {
     const next = structuredClone(s);
     fn(next);
     if (frame && next.rule !== "free") {
@@ -679,22 +669,13 @@ function ShotFields({ shot: s }: { shot: Shot }) {
       if (i >= 0) d.shots[i] = next;
     });
   };
-  const order = [...doc.shots].sort((a, b) => a.start - b.start);
-  const before = order[order.findIndex((x) => x.id === s.id) - 1];
-  const notes = review(compiled, s, aspect, before);
-  const names = doc.elements.filter((e) => e.shape !== "tree" || e.kind === "character").map((e) => ({ value: e.id, label: e.name }));
+}
+/** Where the people are in the picture, and how large. */
+export function Framing({ shot: s, row }: { shot: Shot; row?: boolean }) {
+  const change = useShot(s);
   return (
     <>
-      <Section title="Shot">
-        {s.why ? <p className="mb-2 rounded-2xl bg-[#fff3dc] px-3 py-2 text-xs leading-snug text-[#5c3a00]">{s.why}</p> : null}
-        <input aria-label="Shot name" defaultValue={s.name} maxLength={60} onBlur={(e) => e.target.value.trim() && e.target.value !== s.name && change((x) => void (x.name = e.target.value.trim()), false)} className="h-9 w-full rounded-xl border border-border px-3 text-sm font-semibold outline-none focus:border-brand-400" />
-        <div className="mt-2">
-          <Pick label="About" value={s.on[0] ?? ""} options={[{ value: "", label: "Nobody yet" }, ...names]} onChange={(v) => change((x) => void (x.on = v ? [v, ...x.on.slice(1).filter((y) => y !== v)] : []))} />
-          <Pick label="With" value={s.on[1] ?? ""} options={[{ value: "", label: "Nobody" }, ...names.filter((n) => n.value !== s.on[0])]} onChange={(v) => change((x) => void (x.on = v ? [x.on[0], v] : x.on.slice(0, 1)))} />
-        </div>
-      </Section>
-      <Section title="Composition">
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className={row ? "flex gap-1.5 overflow-x-auto pb-1 [&>button]:w-[92px] [&>button]:shrink-0" : "grid grid-cols-3 gap-1.5"}>
           {COMPOSITIONS.map((r) => (
             <button key={r} aria-pressed={s.rule === r} title={COMPOSITION_INFO[r].blurb} disabled={(r === "two-shot" || r === "over-shoulder") && !s.on[1]} onClick={() => change((x) => void (x.rule = r))} className={cn("rounded-lg border-2 p-1.5 text-center text-[11px] font-semibold leading-tight disabled:opacity-35", s.rule === r ? "border-brand-500 bg-brand-50" : "border-transparent bg-muted hover:bg-brand-50")}>
               <RuleIcon rule={r} />
@@ -710,7 +691,28 @@ function ShotFields({ shot: s }: { shot: Shot }) {
             </button>
           ))}
         </div>
+    </>
+  );
+}
+
+function ShotFields({ shot: s }: { shot: Shot }) {
+  const { doc, compiled, aspect, edit, live, commit } = useEditorApi();
+  const change = useShot(s);
+  const order = [...doc.shots].sort((a, b) => a.start - b.start);
+  const before = order[order.findIndex((x) => x.id === s.id) - 1];
+  const notes = review(compiled, s, aspect, before);
+  const names = doc.elements.filter((e) => e.shape !== "tree" || e.kind === "character").map((e) => ({ value: e.id, label: e.name }));
+  return (
+    <>
+      <Section title="Shot">
+        {s.why ? <p className="mb-2 rounded-2xl bg-[#fff3dc] px-3 py-2 text-xs leading-snug text-[#5c3a00]">{s.why}</p> : null}
+        <input aria-label="Shot name" defaultValue={s.name} maxLength={60} onBlur={(e) => e.target.value.trim() && e.target.value !== s.name && change((x) => void (x.name = e.target.value.trim()), false)} className="h-9 w-full rounded-xl border border-border px-3 text-sm font-semibold outline-none focus:border-brand-400" />
+        <div className="mt-2">
+          <Pick label="About" value={s.on[0] ?? ""} options={[{ value: "", label: "Nobody yet" }, ...names]} onChange={(v) => change((x) => void (x.on = v ? [v, ...x.on.slice(1).filter((y) => y !== v)] : []))} />
+          <Pick label="With" value={s.on[1] ?? ""} options={[{ value: "", label: "Nobody" }, ...names.filter((n) => n.value !== s.on[0])]} onChange={(v) => change((x) => void (x.on = v ? [x.on[0], v] : x.on.slice(0, 1)))} />
+        </div>
       </Section>
+      <Section title="Composition"><Framing shot={s} /></Section>
       <FineTune title="Camera, cast and checks">
       <Section title="Camera">
         <Slide label="Follows" value={s.follow} min={0} max={1} format={(v) => (v < 0.05 ? "Still" : `${Math.round(v * 100)}%`)} onLive={(v) => live((d) => { const x = d.shots.find((y) => y.id === s.id); if (x) x.follow = v; })} onDone={commit} />

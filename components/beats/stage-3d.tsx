@@ -20,8 +20,8 @@ import { placeWithSet, wearOf } from "@/lib/world/look";
 import { canPose, LAYER_HANDLES, POSE_LAYERS, POSE_LAYER_LABEL, posesFrom, pullHandle, setPoses, toBeat, type Handle, type PoseLayer } from "@/lib/beats/pose-tools";
 import { cn } from "@/lib/utils";
 import { BallBody } from "./ball-body";
-import { Ghosts, RigBar, RigHandles } from "./rig-stage";
-import { useEditorApi, usePlayer, useView } from "./state";
+import { Ghosts, InBetweens, RigBar, RigHandles } from "./rig-stage";
+import { letGo, mayEdit, useEditorApi, usePlayer, useView } from "./state";
 
 const DEG = Math.PI / 180;
 
@@ -313,7 +313,8 @@ function PoseHandles({ onDown }: { onDown: (h: Handle, at: Vec3, e: ThreeEvent<P
   const refs = useRef(new Map<Handle, Group>());
   const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
   const el = doc.elements.find((e) => e.id === beat?.el);
-  const on = layer && mode === "action" && !playing && beat?.poses && el;
+  const editing = useView((s) => s.editing);
+  const on = editing && layer && mode === "action" && !playing && beat?.poses && el;
   const at = useRef(new Map<Handle, Vec3>());
   useFrame(({ camera }) => {
     if (!on) return;
@@ -404,6 +405,16 @@ function World() {
 
   /** Follow the pointer on a plane through `at`, from press to release. */
   const drag = (e: ThreeEvent<PointerEvent>, at: Vec3, ground: boolean, move: (d: Vec3) => void, done = commit) => {
+    // While looking, a drag turns the view and nothing else.
+    if (!useView.getState().editing) {
+      if (!ground) return;
+      const [x, y] = [e.nativeEvent.clientX, e.nativeEvent.clientY];
+      const tried = (ev: PointerEvent) => void (Math.hypot(ev.clientX - x, ev.clientY - y) > 8 && (mayEdit(), stop()));
+      const stop = () => (window.removeEventListener("pointermove", tried), window.removeEventListener("pointerup", stop));
+      window.addEventListener("pointermove", tried);
+      window.addEventListener("pointerup", stop);
+      return;
+    }
     e.stopPropagation();
     if (ground) plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), new Vector3(...at));
     else plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()).negate(), new Vector3(...at));
@@ -547,7 +558,7 @@ function World() {
           <hemisphereLight args={env?.horizonColor ? [env.skyColor, env.horizonColor, 2.7] : ["#ffffff", "#b9c79f", 1.5]} />
           {env?.horizonColor && !mainPicture(env) ? <SkyDome top={env.skyColor} low={env.horizonColor} /> : null}
           <directionalLight position={[5, 11, 8]} color={env?.horizonColor ? "#ffe6c9" : "#ffffff"} intensity={2.1} castShadow shadow-mapSize={[1024, 1024]} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} shadow-bias={-0.0006} shadow-normalBias={0.03} />
-          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={(e) => e.delta <= 4 && useView.getState().set({ sel: null, ball: null })}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={(e) => e.delta <= 4 && letGo()}>
             <circleGeometry args={[70, 48]} />
             <meshStandardMaterial color={env?.floorColor ?? doc.floor} roughness={1} />
           </mesh>
@@ -566,6 +577,7 @@ function World() {
       })}
       <RigHandles drag={drag} />
       <Ghosts />
+      <InBetweens />
       <PoseHandles onDown={(h, _, e) => onHandle(h, e)} />
       <Ghost />
       {hasReference(project.id) && view.reference ? <Reference /> : null}
@@ -690,11 +702,11 @@ export function Stage3D({ className, children }: { className?: string; children?
     return () => o.disconnect();
   }, [aspect, free]);
   return (
-    <div className={cn("flex-col", className)}>
-      <div ref={box} className="flex min-h-0 min-w-0 flex-1">
+    <div className={cn("flex-col", className)} onClick={(e) => e.target === e.currentTarget && letGo()}>
+      <div ref={box} className="flex min-h-0 min-w-0 flex-1" onClick={(e) => e.target === e.currentTarget && letGo()}>
       <div data-stage className="relative m-auto overflow-hidden rounded-[18px] bg-black shadow-card" style={{ width: size[0], height: size[1] }}>
         {size[0] ? (
-          <Canvas shadows="percentage" frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 2.2, 8], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} onPointerMissed={() => useView.getState().set({ sel: null, ball: null })}>
+          <Canvas shadows="percentage" frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 2.2, 8], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} onPointerMissed={(e) => e.type === "click" && letGo()}>
             <Clock />
             <ShotCamera />
             <World />
@@ -728,10 +740,11 @@ export function Stage3D({ className, children }: { className?: string; children?
 function PoseBar() {
   const { compiled, doc, edit } = useEditorApi();
   const { sel, layer, mode, set } = useView();
+  const editing = useView((s) => s.editing);
   const playing = usePlayer((s) => s.playing);
   const beat = sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
   const el = doc.elements.find((e) => e.id === beat?.el);
-  if (mode !== "action" || !beat || beat.rig || el?.kind !== "character" || !canPose(beat)) return null;
+  if (!editing || mode !== "action" || !beat || beat.rig || el?.kind !== "character" || !canPose(beat)) return null;
   const open = (l: PoseLayer) => {
     let poses = beat.poses;
     if (!poses) {

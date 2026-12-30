@@ -179,7 +179,7 @@ export interface BodyKey {
 export const RIG_BALLS = ["hips", "head", "handL", "handR", "footL", "footR"] as const;
 export type RigBall = (typeof RIG_BALLS)[number];
 /** Body heights from the floor point the character stood on when the beat began (x = its left, y = up, z = the way it faced), and degrees turned from there. */
-export type RigPose = Record<RigBall, Vec3> & { turn: number };
+export type RigPose = Record<RigBall, Vec3> & { turn: number; /** Where the head looks, turned and tipped against the body, degrees. Missing = it follows the shoulders. */ look?: [number, number] };
 export const RIG_STAGES = ["windup", "action", "end"] as const;
 export type RigStage = (typeof RIG_STAGES)[number];
 export const FLIPS = ["front", "back", "side", "double"] as const;
@@ -191,9 +191,17 @@ export interface RigTouch {
   /** The object it touches. */
   with: string;
 }
-/** One physical action. Where it starts is wherever the character is, so beats join by themselves. */
+/**
+ * What drives every beat of a character: a first pose, a wind-up, a strongest moment and a last pose. Nothing is drawn
+ * between them: springs, weight and gravity work that out. A beat that travels along its path (steps, a slide, a flight)
+ * has its poses drawn in place, and the last one stands where the path ends.
+ */
 export interface RigMove {
+  /** The first pose. Missing = wherever the beat before left the body, so beats join by themselves. */
+  start?: RigPose;
   windup: RigPose;
+  /** The wind-up is worked out from the first and the last pose, until somebody draws one. */
+  auto?: boolean;
   /** On the ground: the strongest moment, such as the fist at the end of a punch. */
   action?: RigPose;
   /** In the air: parts of the highest pose that were changed by hand, seen from the hips in the body's own axes. The rest is predicted. */
@@ -213,6 +221,8 @@ export interface RigMove {
   pace?: number;
   /** Frames held at 24 a second. */
   holds?: { start?: number; windup?: number; action?: number };
+  /** Swings back to the wind-up and out again this many times more, as a wave or a nod does. */
+  again?: number;
   touch?: RigTouch;
 }
 

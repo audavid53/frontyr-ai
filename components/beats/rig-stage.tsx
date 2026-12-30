@@ -4,17 +4,23 @@
 // is open, the others standing behind it, and what the physics makes of them.
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
-import { BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, LineDashedMaterial, LineSegments, Matrix4, Mesh, PerspectiveCamera, Quaternion, SphereGeometry, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, LineDashedMaterial, LineSegments, Matrix4, Mesh, PerspectiveCamera, Quaternion, SphereGeometry, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { bodyAt, limbs, phases, rigTime, type BodyState, type Compiled } from "@/lib/beats/engine";
+import { bodyAt, carried, limbs, phases, rigTime, type BodyState, type Compiled } from "@/lib/beats/engine";
 import { retime } from "@/lib/beats/actions";
 import { rigWords, RIG_STAGE_LABEL } from "@/lib/beats/rig";
-import { pullRig, type RigHandle } from "@/lib/beats/rig-edit";
+import type { RigHandle } from "@/lib/beats/rig-edit";
+import { change as changeBeat, filledIn, goBy, insertBeat, ownerOf, posed, pull, timeAgain, WAY_LABEL, wayOf, WAYS } from "@/lib/beats/by-hand";
+import { coverBeats } from "@/lib/beats/make";
+import { allPhysical, isDrawn } from "@/lib/beats/physical";
+import { END_POSES, poseOf } from "@/lib/beats/poses";
 import { BALL_COLOR, RIG_BALLS, type Ball, type Beat, type RigPose } from "@/lib/beats/types";
 import type { Vec3 } from "@/lib/types";
-import { toBeat } from "@/lib/beats/pose-tools";
-import { cn } from "@/lib/utils";
-import { useEditorApi, usePlayer, useView, type RigTab } from "./state";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { cn, uid } from "@/lib/utils";
+import { Popover } from "./fields";
+import { useEditorApi, usePlayer, useView, type EditorApi, type RigTab } from "./state";
 
 const TABS: RigTab[] = ["start", "windup", "action", "end"];
 const GHOST: Record<RigTab, string> = { start: "#8d9685", windup: "#4b7fd6", action: "#f08a24", end: "#5f9a3a" };
@@ -24,11 +30,16 @@ export const momentOf = (c: Compiled, b: Beat, tab: RigTab) => (tab === "start" 
 
 /** The selected beat, when the physics plays it and the stage is showing the action. */
 function useRigBeat() {
+  const beat = useBodyBeat();
+  return beat?.rig ? beat : undefined;
+}
+/** The selected beat of a character, whatever plays it. */
+function useBodyBeat() {
   const { doc } = useEditorApi();
   const sel = useView((s) => s.sel);
   const mode = useView((s) => s.mode);
   const beat = mode === "action" && sel?.kind === "beat" ? doc.beats.find((b) => b.id === sel.id) : undefined;
-  return beat?.rig ? beat : undefined;
+  return beat && doc.elements.find((e) => e.id === beat.el)?.kind === "character" ? beat : undefined;
 }
 
 const UP = new Vector3(0, 1, 0);
@@ -88,13 +99,51 @@ export function Ghosts() {
   ));
 }
 
+const PHASE_COLOR = { antic: new Color("#4b7fd6"), action: new Color("#f08a24"), settle: new Color("#5f9a3a") };
+/** What the physics filled in: the body on every second frame between the drawings, coloured by what it is doing. */
+export function InBetweens() {
+  const { compiled } = useEditorApi();
+  const beat = useRigBeat();
+  const on = useView((s) => s.ghosts);
+  const playing = usePlayer((s) => s.playing);
+  const lines = useMemo(() => {
+    if (!beat || !on || playing) return null;
+    const p = phases(beat);
+    const n = Math.min(30, Math.max(2, Math.round(p.dur * 12)));
+    const [at, ink]: [number[], number[]] = [[], []];
+    for (let i = 0; i <= n; i++) {
+      const t = (p.dur * i) / n;
+      const s = bodyAt(compiled, beat.el, beat.start + t, true);
+      if (!s) return null;
+      const l = limbs(s);
+      const b = s.balls;
+      const c = t < p.antic ? PHASE_COLOR.antic : t < p.antic + p.action ? PHASE_COLOR.action : PHASE_COLOR.settle;
+      for (const v of [b.hips.p, b.chest.p, b.chest.p, b.head.p, l.shoulderL, l.elbowL, l.elbowL, b.handL.p, l.shoulderR, l.elbowR, l.elbowR, b.handR.p, l.hipL, l.kneeL, l.kneeL, b.footL.p, l.hipR, l.kneeR, l.kneeR, b.footR.p]) {
+        at.push(...v);
+        ink.push(c.r, c.g, c.b);
+      }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(at), 3));
+    g.setAttribute("color", new BufferAttribute(new Float32Array(ink), 3));
+    return g;
+  }, [beat, on, playing, compiled]);
+  useEffect(() => () => lines?.dispose(), [lines]);
+  return lines ? (
+    <lineSegments geometry={lines} frustumCulled={false} raycast={() => null} renderOrder={1}>
+      <lineBasicMaterial vertexColors transparent opacity={0.5} depthWrite={false} toneMapped={false} />
+    </lineSegments>
+  ) : null;
+}
+
 const SHARE: Record<Ball, number> = { hips: 0.32, chest: 0.3, head: 0.08, handL: 0.05, handR: 0.05, footL: 0.1, footR: 0.1 };
 type Drag = (e: ThreeEvent<PointerEvent>, at: Vec3, ground: boolean, move: (d: Vec3) => void, done?: () => void) => void;
 
 /** Dotted bones between six handles. On the ground, a disc shows where the weight falls. */
 export function RigHandles({ drag }: { drag: Drag }) {
-  const { compiled, live, commit } = useEditorApi();
+  const { doc, compiled, live, commit } = useEditorApi();
   const beat = useRigBeat();
+  const editing = useView((s) => s.editing);
   const tab = useView((s) => s.tab);
   const active = useView((s) => s.handle);
   const playing = usePlayer((s) => s.playing);
@@ -108,9 +157,10 @@ export function RigHandles({ drag }: { drag: Drag }) {
   }, []);
   useEffect(() => () => (bones.geometry.dispose(), (bones.material as LineDashedMaterial).dispose()), [bones]);
   const flying = !!beat?.rig?.air && tab === "action";
-  // Start is how the beat before left the body. Mid-flip only the height is anybody's choice.
-  const list: RigHandle[] = !beat || !tab || tab === "start" ? [] : flying && beat.rig?.flip ? ["hips"] : tab === "end" ? [...RIG_BALLS, "base"] : [...RIG_BALLS];
-  const show = !!beat && !!tab && !playing;
+  const goes = !!beat && carried(beat);
+  // The steps of a walk are the way's. Mid-flip only the height is anybody's choice.
+  const list: RigHandle[] = !beat || !tab || (goes && tab === "action") ? [] : flying && beat.rig?.flip ? ["hips"] : tab === "end" ? [...RIG_BALLS, "base"] : [...RIG_BALLS];
+  const show = !!beat && !!tab && !playing && editing;
   useFrame(({ camera }) => {
     if (!show || !beat) return;
     const s = bodyAt(compiled, beat.el, beat.start + momentOf(compiled, beat, tab!), true);
@@ -142,12 +192,14 @@ export function RigHandles({ drag }: { drag: Drag }) {
   if (!show || !beat) return null;
 
   const down = (h: RigHandle) => (e: ThreeEvent<PointerEvent>) => {
-    if (e.button !== 0 || !tab || tab === "start") return;
+    if (e.button !== 0 || !tab) return;
     const p = at.current.get(h);
     const solved = compiled.rigs.get(beat.id);
     if (!p || !solved) return;
     useView.getState().set({ handle: h === "base" ? null : h });
     const f = solved.at(solved.peak);
+    // The first pose is the last pose of the beat before: pulling it changes that one.
+    const own = ownerOf(doc, beat, tab);
     const top = { pose: { ...f.balls, turn: f.turn } as RigPose, rise: solved.facts.rise };
     drag(
       e,
@@ -155,12 +207,16 @@ export function RigHandles({ drag }: { drag: Drag }) {
       h === "base",
       (d) =>
         live((x) => {
-          const b = x.beats.find((y) => y.id === beat.id);
-          if (b?.rig) b.rig = pullRig(beat.rig!, tab, h, toBeat(compiled, beat, d), beat.weight, top);
+          const i = x.beats.findIndex((y) => y.id === own.beat.id);
+          if (i >= 0) x.beats[i] = pull(compiled, own.beat, own.tab, h, d, top);
         }),
       () => {
         // The timing follows from the new drawing, and what came after it stays after it.
-        live((x) => void Object.assign(x, retime(x, [beat.id])));
+        live((x) => {
+          Object.assign(x, timeAgain(x, own.beat));
+          if (own.beat.id !== beat.id) Object.assign(x, retime(x, [beat.id]));
+          coverBeats(x);
+        });
         commit();
       },
     );
@@ -202,20 +258,75 @@ export function RigHandles({ drag }: { drag: Drag }) {
   );
 }
 
-const HELP: Record<RigTab, string> = { start: "How the beat before left the body. Change that one to change this.", windup: "Pull the hips lower to store more energy.", action: "The strongest moment. Pull any handle.", end: "Where it comes to rest. Pull the ring to move it." };
+const HELP: Record<RigTab, string> = { start: "The first pose. Pull any handle.", windup: "The wind-up. Pull the hips lower to store more energy.", action: "The strongest moment. Pull any handle.", end: "The last pose. Pull a handle, or the ring to move where it ends." };
 
-/** The four drawings as tabs, the energy, and what comes of it in one sentence. */
-export function RigBar() {
-  const { compiled, doc } = useEditorApi();
+/** The body as one drawing, picked from a shelf. Good to start from; the handles do the rest. */
+export function ReadyPoses({ tab, onDone, row }: { tab: RigTab; onDone?: () => void; /** One line to scroll through, so the stage stays in sight. */ row?: boolean }) {
+  const api = useEditorApi();
   const beat = useRigBeat();
+  if (!beat || (tab === "action" && (beat.rig!.air || carried(beat)))) return null;
+  return (
+    <div className={row ? "flex gap-1 overflow-x-auto pb-1" : "grid grid-cols-3 gap-1 sm:grid-cols-4"}>
+      {END_POSES.map((p) => (
+        <button key={p.id} onClick={() => (redraw(api, beat, tab, (b) => posed(api.compiled, b.beat, b.tab, p.id)), onDone?.())} className={cn(row && "w-[76px] shrink-0", "flex flex-col items-center gap-0.5 rounded-xl p-1 text-center text-[10.5px] font-semibold leading-tight hover:bg-black/5")}>
+          <PoseFigure id={p.id} color={GHOST[tab]} />
+          {p.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+/** A ready pose as a small stick figure, seen from three quarters. */
+function PoseFigure({ id, color }: { id: string; color: string }) {
+  const b = poseOf(id).balls;
+  const at = (v: Vec3) => [20 + (v[0] * 0.8 + v[2] * 0.6) * 30, 41 - v[1] * 34];
+  const line = (...p: Vec3[]) => p.map((v) => at(v).join(",")).join(" ");
+  const [x, y] = at(b.head);
+  return (
+    <svg viewBox="-2 0 44 43" className="h-14 w-full rounded-lg bg-muted" fill="none" stroke={color} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <polyline points={line(b.head, b.chest, b.hips)} strokeWidth={5} />
+      <polyline points={line(b.handL, b.chest, b.handR)} />
+      <polyline points={line(b.footL, b.hips, b.footR)} />
+      <circle cx={x} cy={y} r={4} fill={color} stroke="none" />
+    </svg>
+  );
+}
+
+/** One drawing of a beat changed at once, as one step to undo. */
+export function redraw(api: Pick<EditorApi, "doc" | "edit">, beat: Beat, tab: RigTab, fn: (o: { beat: Beat; tab: RigTab }) => Beat) {
+  const own = ownerOf(api.doc, beat, tab);
+  api.edit((d) => {
+    Object.assign(d, changeBeat(d, own.beat.id, (b) => fn({ beat: b, tab: own.tab })));
+    if (own.beat.id !== beat.id) Object.assign(d, retime(d, [beat.id]));
+    coverBeats(d);
+  });
+  useView.getState().set({ tab });
+}
+/** A new beat to be drawn by hand: its last pose is open for pulling. */
+export function addByHand(api: Pick<EditorApi, "doc" | "edit">, el: string, at: number) {
+  const id = uid("b");
+  api.edit((d) => {
+    Object.assign(d, insertBeat(d, el, at, id));
+    coverBeats(d);
+  });
+  usePlayer.getState().play(false);
+  useView.getState().set({ sel: { kind: "beat", id }, mode: "action", editing: true, tab: "end", tool: null, panel: null, look: "body", handle: null });
+}
+
+/** The four drawings as tabs, how the body gets there, the energy, and what comes of it in one sentence. */
+export function RigBar() {
+  const api = useEditorApi();
+  const { compiled, doc, edit } = api;
+  const beat = useBodyBeat();
   const tab = useView((s) => s.tab);
+  const editing = useView((s) => s.editing);
   const playing = usePlayer((s) => s.playing);
   const bars = useRef<HTMLDivElement>(null);
   const solved = beat && compiled.rigs.get(beat.id);
   const height = doc.elements.find((e) => e.id === beat?.el)?.height ?? 1.7;
   // The open drawing stays in view when a pull has moved its moment.
   useEffect(() => {
-    if (beat && tab && !usePlayer.getState().playing) usePlayer.getState().seek(beat.start + momentOf(compiled, beat, tab));
+    if (beat?.rig && tab && !usePlayer.getState().playing) usePlayer.getState().seek(beat.start + momentOf(compiled, beat, tab));
   }, [beat, tab, compiled]);
   useEffect(() => {
     if (!beat || !solved) return;
@@ -232,30 +343,86 @@ export function RigBar() {
     show(usePlayer.getState().t);
     return usePlayer.subscribe((s) => show(s.t));
   }, [beat, solved]);
-  if (!beat || !solved) return null;
+  if (!beat) return null;
+  if (beat.rig && !solved)
+    return <p className="mx-auto mt-2 w-full max-w-[820px] shrink-0 rounded-2xl bg-white px-4 py-2.5 text-xs font-medium shadow-card">Said while another beat moves the body. Its hands and head follow the words. Pull the poses of that other beat, or move this one clear of it.</p>;
+  if (!beat.rig || !solved) {
+    const old = doc.beats.filter((b) => isDrawn(doc, b));
+    const hand = (only?: string) => {
+      edit((d) => void Object.assign(d, allPhysical(d, only ? (b) => b.id === only : undefined)));
+      usePlayer.getState().seek(Math.max(0, beat.start - 0.1));
+      usePlayer.getState().play(true);
+      toast("The physics plays it now. Undo brings the old drawings back.", "success");
+    };
+    return (
+      <div className="mx-auto mt-2 flex w-full max-w-[820px] shrink-0 flex-wrap items-center gap-2 rounded-2xl bg-[#fff3dc] px-3 py-2 text-xs font-semibold text-[#5c3a00]">
+        <span className="min-w-40 flex-1">{beat.poses ? `This beat still plays ${beat.poses.length} drawn key poses.` : "This beat still plays drawn motion."} Hand it to the physics to get Start, Wind-up, Action and End.</span>
+        <Button size="sm" variant="primary" onClick={() => hand(beat.id)}>Use physics</Button>
+        {old.length > 1 ? <Button size="sm" onClick={() => hand()}>For all {old.length} old beats</Button> : null}
+      </div>
+    );
+  }
+  const goes = carried(beat);
+  const way = wayOf(beat);
   const open = (x: RigTab) => {
     usePlayer.getState().play(false);
     usePlayer.getState().seek(beat.start + momentOf(compiled, beat, x));
     useView.getState().set({ tab: x, handle: null, layer: null, look: "body" });
   };
+  const { drawn, frames } = filledIn(beat);
+  const shared = tab === "start" && ownerOf(doc, beat, "start").beat.id !== beat.id;
+  const help = !tab || playing
+    ? goes ? `${frames} frames worked out from the ${drawn === 1 ? "last pose" : `${drawn} poses`} and the way.` : `${rigWords(solved.facts, beat.rig, height)} ${frames} frames worked out from ${drawn} ${drawn === 1 ? "pose" : "poses"}.`
+    : !editing ? "Press Edit to pull this pose."
+    : goes && tab === "action" ? "The steps follow from the way. Open End and pull the ring to go further."
+    : shared ? "The first pose is where the beat before ended. Pull it and both change."
+    : tab === "windup" && beat.rig.auto ? "Worked out from the first and last pose. Pull it to make it yours."
+    : HELP[tab];
+  const small = "h-7 shrink-0 rounded-full bg-muted px-2.5 text-[11px] font-bold hover:bg-brand-100";
   return (
-    <div className="mx-auto mt-2 w-full max-w-[720px] shrink-0">
-      <div className="rounded-2xl bg-white p-1.5 shadow-card md:flex md:items-center md:gap-3">
-        <div role="radiogroup" aria-label="Drawings of this action" className="grid grid-cols-4 gap-1 md:w-[360px] md:shrink-0">
-          {TABS.map((x) => (
-            <button key={x} role="radio" aria-checked={tab === x} onClick={() => open(x)} className={cn("h-8 truncate rounded-xl text-xs font-bold", tab === x && !playing ? "bg-foreground text-white" : "text-foreground/80 hover:bg-black/5")}>
-              <span className="mr-1.5 inline-block size-2 rounded-full" style={{ background: GHOST[x] }} />
-              {RIG_STAGE_LABEL[x]}
-            </button>
-          ))}
-        </div>
-        <div className="min-w-0 flex-1 px-1.5 max-md:pb-0.5 max-md:pt-1.5 md:pr-4">
-          <div ref={bars} role="img" aria-label="Energy: stored, moving, lifted" title="Energy. Blue is stored, orange is moving, green is height." className="flex h-1.5 overflow-hidden rounded-full bg-black/10">
-            <span className="bg-[#4b7fd6]" />
-            <span className="bg-[#f08a24]" />
-            <span className="bg-[#5f9a3a]" />
+    <div className="mx-auto mt-2 w-full max-w-[820px] shrink-0">
+      <div className="rounded-2xl bg-white p-1.5 shadow-card">
+        <div className="flex items-center gap-2 max-md:flex-wrap">
+          <div role="radiogroup" aria-label="Drawings of this beat" className="grid min-w-0 flex-1 grid-cols-4 gap-1 max-md:basis-full">
+            {TABS.map((x) => (
+              <button key={x} role="radio" aria-checked={tab === x} onClick={() => open(x)} className={cn("h-8 truncate rounded-xl text-xs font-bold", tab === x && !playing ? "bg-foreground text-white" : "text-foreground/80 hover:bg-black/5")}>
+                <span className="mr-1.5 inline-block size-2 rounded-full" style={{ background: GHOST[x] }} />
+                {RIG_STAGE_LABEL[x]}
+              </button>
+            ))}
           </div>
-          <p className="mt-1 text-[11px] font-medium leading-snug">{tab && !playing ? HELP[tab] : rigWords(solved.facts, beat.rig!, height)}</p>
+          {way ? (
+            <div role="radiogroup" aria-label="How it gets there" className="flex shrink-0 rounded-full bg-muted p-0.5 max-md:flex-1">
+              {WAYS.map((w) => (
+                <button key={w} role="radio" aria-checked={way === w} disabled={!editing} title={editing ? undefined : "Press Edit to change this"} onClick={() => (edit((d) => (Object.assign(d, changeBeat(d, beat.id, (b) => goBy(compiled, b, w))), coverBeats(d))), useView.getState().set({ tab: "end" }))} className={cn("h-7 rounded-full px-2.5 text-[11px] font-bold max-md:flex-1", way === w ? "bg-white shadow-sm" : "text-foreground/65 disabled:opacity-45")}>
+                  {WAY_LABEL[w]}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2 px-1.5 pt-1.5">
+          <div className="min-w-0 flex-1">
+            <div ref={bars} role="img" aria-label="Energy: stored, moving, lifted" title="Energy. Blue is stored, orange is moving, green is height." className="flex h-1.5 overflow-hidden rounded-full bg-black/10">
+              <span className="bg-[#4b7fd6]" />
+              <span className="bg-[#f08a24]" />
+              <span className="bg-[#5f9a3a]" />
+            </div>
+            <p className="mt-1 text-[11px] font-medium leading-snug">{help}</p>
+          </div>
+          {editing && tab && !playing ? (
+            <>
+              {tab === "windup" && !beat.rig.auto ? <button className={small} onClick={() => redraw(api, beat, "windup", (o) => ({ ...o.beat, rig: { ...o.beat.rig!, auto: true } }))}>Work it out</button> : null}
+              {tab === "start" && beat.rig.start ? <button className={small} onClick={() => redraw(api, beat, "start", (o) => ({ ...o.beat, rig: { ...o.beat.rig!, start: undefined } }))}>Carry on from before</button> : null}
+              {tab === "action" && beat.rig.action && !beat.rig.air && !goes ? <button className={small} onClick={() => redraw(api, beat, "action", (o) => ({ ...o.beat, rig: { ...o.beat.rig!, action: undefined } }))}>Straight to the end</button> : null}
+              {tab === "action" && (goes || beat.rig.air) ? null : (
+                <Popover up label="Ready poses" button="Ready poses" className="w-[min(92vw,360px)]">
+                  {(close) => <ReadyPoses tab={tab} onDone={close} />}
+                </Popover>
+              )}
+            </>
+          ) : null}
+          <button className={cn(small, "bg-brand-100")} onClick={() => (useView.getState().set({ tab: null }), usePlayer.getState().seek(Math.max(0, beat.start - 0.05)), usePlayer.getState().play(true))}>Play</button>
         </div>
       </div>
     </div>

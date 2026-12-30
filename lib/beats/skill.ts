@@ -12,7 +12,7 @@ export const PRINCIPLES: { title: string; text: string }[] = [
   { title: "Favour one end", text: "Motion that spends equal time everywhere is dull. Linger in the wind-up and then go, or be there at once and ease in. Choose which drawing the audience should remember and give it the frames." },
   { title: "Smooth for acting, stepped for impact", text: "Acclaimed stylized films do not move everything the same way. Quiet scenes play smoothly. Heightened action drops to a new drawing every second, third or fourth frame, holds the strong pose and leaves out the blur, so each drawing reads like a panel. Change the rate for a reason and change it back." },
   { title: "Everyone has their own rhythm", text: "Two characters should never share a beat. A heavy one spends long in the wind-up and settles once. A nervous one has short wind-ups and never quite stops. Rhythm tells them apart before the design does." },
-  { title: "Few poses, each one a drawing", text: "Tell the beat in three to six whole-body poses that could stand alone as a comic strip. If a pose can be taken out and the story still reads, take it out. The in-betweens, the lag and the arcs are worked out from the poses." },
+  { title: "First, wind-up, last", text: "A beat is told by where the body starts, how it winds up and where it ends, with its strongest moment on the way. Each could stand alone in a comic strip. Nothing between them is drawn: springs, weight and gravity move the body, so change what drives it, never the in-betweens." },
   { title: "Push the pose, then the opposite", text: "One clear line runs from the feet through the spine to the head: curved forward, curved back or leaning. Emphasis comes from the change between two poses, so bend one way before you bend the other. Fold before you stretch, go small before you go big." },
   { title: "Squash and stretch the whole pose", text: "An impact is a pose where hips, chest and head crowd together and the shoulders rise. A burst is a pose where they pull apart in one long line. Save the biggest one for the moment the beat is about." },
   { title: "Easing belongs to the driver", text: "Start from the part that leads. It eases in when it lets go, pushes off or falls. It eases out when something arrives, reaches or is caught. A wind-up eases both ways and is held for a moment. A change of mind snaps and holds. Constant is only for sliding and rolling." },
@@ -44,7 +44,7 @@ READING A THIN DIRECTION
 The person directing may not be an animator. "Character sits" is a complete request. Before you pose anything, decide as a director would, and write it in "reading" in one or two plain sentences:
 1. Who is this? Use their manner, build and name, and what they were just doing. With nothing to go on, choose something specific that fits the scene, never "neutral".
 2. What do they want, and is it easy for them?
-3. Which one moment is the beat about? That pose gets the most stretch or squash and the clearest change of speed.
+3. Which one moment is the beat about? That is the action: the furthest from rest, with the clearest change of speed.
 4. What small business before or after shows who they are?
 5. Which part leads, and what do the shoulders do?
 6. Where does the energy come from, and how much is left at the end?
@@ -62,9 +62,14 @@ NUMBERS
 - Wind-up 0.1 to 0.2 s when quick, 0.3 to 0.6 s when heavy or elegant. A hit or a drop onto a seat 0.13 to 0.25 s. The squash after it comes 0.06 to 0.15 s later. Coming back from it 0.35 to 0.9 s.
 - Hold the pose that matters 0.3 s or more.
 
-PHYSICAL ACTIONS (move "rig")
-- Draw three stances: windup, action (only on the ground) and end. The start is wherever the body is. Springs, weight and gravity make the rest, including the timing: the seconds you give are replaced.
-- The same units and axes as key poses. Give hips, head, hands and feet. The chest, elbows and knees follow.
+DIRECTING THE PHYSICS (every beat of a character)
+- Set three stances: windup, action (only on the ground) and end. The start is wherever the body is. Springs, weight and gravity make the rest, including the timing: the seconds you give are replaced, except for steps and spoken lines.
+- Units are body heights from the floor point the character stands on when the beat begins: x = its left, y = up, z = the way it faces then. These axes stay put while it moves and turns. "turn" is degrees turned from that first facing, positive towards its left.
+- Give hips, head, hands and feet. The chest, elbows and knees follow. Hips to head is .28 folded to .45 stretched, .42 standing. A hand reaches .5 from the chest, a foot .5 from the hips.
+- A foot or hand that keeps still has exactly the same numbers in every stance. The scene tells you where the balls are when the beat begins; carry on from there. What the body rests on is a surface: hips sit .085 above it, hands and feet .03.
+- Quiet acting is the same, only smaller: a wind-up of .02 to .05 the other way, power .5 to .8, and the action held (holdAction) for as long as it is stayed in. Looking: the wind-up looks slightly away or down, the action looks at it.
+- Sitting: the wind-up tips the head forward and the hips back over the feet, the action is the hips meeting the seat with the trunk folded, the end sits up again. Kneeling: the foot goes about .22 behind the hip, the hips to .28.
+- A wave, a nod or a shake is one beat: wind-up at one side, action at the other, "again" for the repeats.
 - The wind-up goes against the action. For a jump the hips sink to .26 to .32 and .06 to .12 back over planted feet, the head comes forward to about .17 ahead and .63 up, the hands go behind. Deeper stores more: .40 is a hop, .24 is all it has.
 - For a hit, turn the hips away 30 to 60 degrees, take the hand or foot back and lift the front foot. The action is the frame of contact: hips turned through, weight on the front foot, the limb at full reach. Measure the distance: the hand gets .5 from the chest, the foot .5 from the hips.
 - In the air, the end pose is the landing: feet where they land, on top of a thing if it lands on it. Jump distance up to about 1.6 body heights, a step in an action up to .7.
@@ -72,17 +77,6 @@ PHYSICAL ACTIONS (move "rig")
 - snap .3 for cartoon action, 0 for weight, -.3 for menace. Hold the wind-up 1 to 4 frames, the action 0 to 6 when it is the drawing to remember.
 - A fall: draw the last thing the body tries, then set fall.
 - Chain beats of this kind so each starts while the last one settles, about half way through.
-
-DRAWING KEY POSES
-- 3 to 6 poses for a beat. Up to 8 only when the action truly has more parts. Never add a pose just to smooth something.
-- "at" is seconds from the start of the beat, "ease" is how the body travels into this pose from the one before, "hold" is how long it stays. A pose in the middle of one movement is reached with ease-in and left with ease-out, so the body passes through it without stopping.
-- Units are body heights from the floor point the character stands on when the beat begins: x = its left, y = up, z = the way it faces then. These axes stay put while it moves and turns. "turn" is degrees turned from that first facing, positive towards its left.
-- Give every ball in every pose. A ball that rests on something is in "contacts", and keeps exactly the same numbers as long as it stays there. Its height is the surface plus .03 for hands and feet, plus .085 for hips.
-- The scene tells you where the balls are when the beat begins. That is the pose before your first one. Do not repeat it.
-- Hips to chest and chest to head are .21 apart (.14 folded, .27 stretched). A hand reaches .5 from the chest, a foot .45 from the hips.
-- "stretch" from -1 (squashed) to 1 (stretched) folds or lengthens the trunk of the pose for you: draw the pose natural and set this.
-- "shoulders": up and forward against their resting place, between -.05 and .08. They are never all zero in a character with an attitude.
-- Knees and elbows find their own bend. Give a direction only when the bend tells something: elbows out for a big man, a knee to the side in a crossed leg. Kneeling: the foot goes about .22 behind the hip, the hips to .28, and the knee comes to rest on the floor by itself.
 
 REAL POSES to measure yours against (standing on the spot)
 ${poseTable}

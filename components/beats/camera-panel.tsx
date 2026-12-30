@@ -8,7 +8,7 @@ import { Section, Slide } from "./fields";
 import { EasePicker } from "./pose-panel";
 import { useEditorApi, usePlayer } from "./state";
 
-export function CameraMovePanel({ shot: s }: { shot: Shot }) {
+export function CameraMovePanel({ shot: s, row }: { shot: Shot; row?: boolean }) {
   const { edit, live, commit } = useEditorApi();
   const change = (fn: (x: Shot) => void) =>
     edit((d) => {
@@ -28,7 +28,7 @@ export function CameraMovePanel({ shot: s }: { shot: Shot }) {
   };
   return (
     <Section title="Camera move">
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className={row ? "flex gap-1.5 overflow-x-auto pb-1 [&>button]:w-[92px] [&>button]:shrink-0" : "grid grid-cols-3 gap-1.5"}>
         <button aria-pressed={!s.move} onClick={() => pick(null)} className={cn("rounded-lg border-2 p-1 text-center text-[11px] font-semibold leading-tight", !s.move ? "border-brand-500 bg-brand-50" : "border-transparent bg-muted hover:bg-brand-50")}>
           <MoveIcon id={null} />
           None
