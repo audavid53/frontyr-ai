@@ -7,7 +7,6 @@ import { api } from "@/lib/api";
 import { critique, tidy } from "@/lib/beats/critique";
 import { closest, referenceWords } from "@/lib/beats/library";
 import { actOut, keepLocked, readBeats } from "@/lib/beats/direct";
-import { isAction } from "@/lib/beats/actions";
 import { clashes, keepApart, onFloor, placesAt, setWords } from "@/lib/beats/contacts";
 import { compile } from "@/lib/beats/engine";
 import { sceneWords } from "@/lib/beats/scene-words";
@@ -73,13 +72,9 @@ async function photograph(times: number[]): Promise<string | null> {
 const withBeats = (doc: AnimDoc, beats: Beat[], replaced?: string): AnimDoc => ({ ...doc, beats: [...doc.beats.filter((b) => b.id !== replaced), ...beats] });
 /** Physical actions get their physics: strength for the job, timing, and what follows on moves along. */
 const actAll = (doc: AnimDoc, beats: Beat[]) => {
-  if (!beats.some((b) => b.rig || (isAction(b.move) && !b.poses))) return beats;
   const words = new Map(beats.map((b) => [b.id, b.text]));
   return actOut(doc, beats.map((b) => ({ ...b, text: `${b.label}. ${b.action}` }))).map((b) => ({ ...b, text: words.get(b.id) ?? b.text }));
 };
-/** The motion as the AI wrote it, without the parts it has no use for. */
-const asWritten = (beats: Beat[]) => JSON.stringify(beats.map(({ el, label, start, dur, antic, settle, move, poses, rig, on, path, turn, speech, intent, face, weight, spacing, arc, secondary, reading }) => ({ el, label, start, dur, antic: antic.secs, settle: settle.secs, move: rig ? "rig" : move, rig, drawings: on, reading, poses: poses?.map((p) => ({ ...p, id: undefined, at: Math.round(p.t * dur * 100) / 100, t: undefined })), path: poses || rig ? undefined : path, turn, speech, intent, face, weight, spacing: poses || rig ? undefined : spacing, arc, secondaryAmount: secondary.amount })));
-
 /** What the AI is told about the stage, whatever is asked of it. */
 function describe(base: AnimDoc, who: string, start: number, on: Stage, words: string) {
   const c = compile(base);
@@ -192,20 +187,4 @@ export async function rewriteBeat(doc: AnimDoc, b: Beat, text: string, on: Stage
   // A line someone typed is never lost to a rewrite.
   if (next && !next.speech?.line && b.speech?.line) next.speech = b.speech;
   return { ...rest, beat: next ? keepLocked(b, { ...next, text, start: next.start, catchBy: next.catchBy ?? b.catchBy }) : null, extra: beats.filter((x) => x !== next) };
-}
-
-/** One pose of a beat drawn again from words. The others, and all the timing, stay as they are. */
-export async function redrawPose(doc: AnimDoc, b: Beat, poseId: string, words: string, on: Stage): Promise<{ beat: Beat | null; problem?: string }> {
-  const i = b.poses?.findIndex((p) => p.id === poseId) ?? -1;
-  if (i < 0) return { beat: null };
-  const old = b.poses![i];
-  const at = Math.round(old.t * b.dur * 100) / 100;
-  const { beats, offline, problem } = await writeBeats(doc, `Draw this beat again with every pose exactly as it is, except pose ${i + 1} ("${old.name}", at ${at} s). ${words.trim() ? `Change that pose like this: ${words.trim()}` : "Give that pose a stronger, clearer drawing that still leads into the next one."}\n\nThe beat now: ${asWritten([b])}`.slice(0, 3900), b.el, b.start, on, b);
-  if (offline) return { beat: null, problem: problem ?? "Redrawing one pose needs an OpenAI key" };
-  const next = beats.find((x) => x.el === b.el)?.poses;
-  if (!next?.length) return { beat: null, problem: "The AI did not draw that pose" };
-  // The drawing nearest in time takes the old one's place, and its timing.
-  const best = next.length === b.poses!.length ? next[i] : next.reduce((a, p) => (Math.abs(p.t - old.t) < Math.abs(a.t - old.t) ? p : a));
-  const poses = b.poses!.map((p, n) => (n === i ? { ...best, id: old.id, t: old.t, ease: old.ease, hold: old.hold } : p));
-  return { beat: { ...b, poses } };
 }

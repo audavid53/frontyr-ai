@@ -4,6 +4,7 @@ import type { Vec3 } from "@/lib/types";
 import { ballAt, bodyAt, centreAt, dist, phases, propAt, type Compiled } from "./engine";
 import { makeBeat } from "./make";
 import { moveOf } from "./moves";
+import { physical } from "./physical";
 import { stage, mannerOf, type Step } from "./acting";
 import { BALLS, type Beat } from "./types";
 
@@ -13,10 +14,19 @@ export interface Reaction {
   who: string;
   text: string;
   beat: Beat;
+  /** What follows on from it. */
+  more?: Beat[];
 }
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
+/** What one beat sets off in the others, each as a beat of its own on the rig. */
 export function reactions(c: Compiled, b: Beat): Reaction[] {
+  return offers(c, b).map((r) => {
+    const [first, ...more] = physical(c.doc, r.beat);
+    return { ...r, beat: first, ...(more.length ? { more } : {}) };
+  });
+}
+function offers(c: Compiled, b: Beat): Reaction[] {
   const actor = c.doc.elements.find((e) => e.id === b.el);
   if (!actor) return [];
   const p = phases(b);

@@ -207,7 +207,7 @@ function run(S: MMove): Performance {
   let hit = memo.get(key);
   if (!hit) {
     hit = Momentum.perform([S]);
-    if (memo.size > 90) memo.delete(memo.keys().next().value!);
+    if (memo.size > 400) memo.delete(memo.keys().next().value!);
     memo.set(key, hit);
   }
   return hit;
@@ -264,6 +264,7 @@ export function solveRig(r: RigMove, b: Pick<Beat, "weight">, start: Record<RigB
   const hits: Solved["hits"] = [];
   if (fly) hits.push({ t: nat(T.land), strength: clamp(Math.sqrt(info.impact) / 26, 0.25, 1.3) });
   const out: Solved = { secs, at, hits, impact: info.impact, peak: nat(T.top), facts };
+  if (r.again && !r.air && !r.fall && !r.touch) return swung(out, Math.min(12, Math.round(r.again)));
   const t = r.touch;
   if (t && set.touch && !r.air) {
     const thing = set.touch;
@@ -291,6 +292,21 @@ export function solveRig(r: RigMove, b: Pick<Beat, "weight">, start: Record<RigB
   }
   if (r.fall) hits.push({ t: secs.antic + secs.action + 0.45 * pace, strength: 0.7 });
   return out;
+}
+
+/** Out and back again, as a mass on a spring swings: quickest in the middle, still at both ends. */
+function swung(s: Solved, times: number): Solved {
+  const [low, high] = [s.secs.antic, Math.max(s.peak, s.secs.antic + 0.02)];
+  const half = Math.max(0.16, (high - low) * 1.5);
+  const more = times * 2 * half;
+  const at = (t: number) => {
+    if (t <= high) return s.at(t);
+    if (t >= high + more) return s.at(t - more);
+    // Not all the way back: each swing loses a little.
+    const u = (1 - Math.cos((Math.PI * (t - high)) / half)) / 2;
+    return s.at(high - (high - low) * u * (1 - (0.25 * (t - high)) / more));
+  };
+  return { ...s, at, secs: { ...s.secs, action: s.secs.action + more } };
 }
 
 const lowered = (s: Solved, by: number): Solved => ({
@@ -352,5 +368,31 @@ export function carry(p: RigPose, turn: number, move: Vec3 = [0, 0, 0]): RigPose
   const r = (v: number) => Math.round(v * 1000) / 1000;
   return { ...(Object.fromEntries(RIG_BALLS.map((b) => [b, [r(p[b][0] * c + p[b][2] * s + move[0]), r(p[b][1] + move[1]), r(-p[b][0] * s + p[b][2] * c + move[2])]])) as Record<RigBall, Vec3>), turn: r(p.turn + turn) };
 }
+
+/** The wind-up a first and a last pose ask for: the body goes the other way first, and sinks as far as the trip is long. */
+export function windupFor(start: RigPose, end: RigPose, weight = 0.5, air = false): RigPose {
+  const way = end.hips.map((v, i) => v - start.hips[i]) as Vec3;
+  const far = Math.hypot(way[0], way[2]);
+  const back = Math.min(0.13, far * 0.18);
+  const k = far > 1e-4 ? back / far : 0;
+  // Before going down it lifts a little; before anything else it gathers.
+  const sink = air ? 0.14 + Math.min(0.09, far * 0.05 + Math.max(0, way[1]) * 0.1) : way[1] < -0.06 ? -0.025 : 0.035 + Math.min(0.1, far * 0.08 + Math.max(0, way[1]) * 0.25);
+  const low = Math.min(start.footL[1], start.footR[1]);
+  const hips: Vec3 = [start.hips[0] - way[0] * k, Math.max(low + 0.14, start.hips[1] - sink), start.hips[2] - way[2] * k];
+  const moved = hips.map((v, i) => v - start.hips[i]) as Vec3;
+  let out: RigPose = { ...start, hips, turn: start.turn - Math.max(-22, Math.min(22, (end.turn - start.turn) * 0.15)) };
+  for (const b of ["head", "handL", "handR"] as const) {
+    // Whatever travels furthest against the hips draws back the most.
+    const own = end[b].map((v, i) => v - start[b][i] - way[i]) as Vec3;
+    const l = Math.hypot(...own);
+    const pull = l > 1e-4 ? Math.min(b === "head" ? 0.03 : 0.11, l * 0.25) / l : 0;
+    out[b] = start[b].map((v, i) => v + moved[i] - own[i] * pull) as Vec3;
+  }
+  if (air) out = foldOver(out, weight);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return { ...out, ...(Object.fromEntries(RIG_BALLS.map((b) => [b, out[b].map(r3)])) as Record<RigBall, Vec3>), turn: r3(out.turn), look: undefined };
+}
+/** The wind-up as it plays: drawn, or worked out from the poses around it. */
+export const withWindup = (r: RigMove, here: Record<RigBall, Vec3>, weight: number): RigMove => (r.auto ? { ...r, windup: windupFor(r.start ?? { ...here, turn: 0 }, r.action ?? r.end, weight, r.air) } : r);
 
 export const RIG_STAGE_LABEL: Record<"start" | RigStage, string> = { start: "Start", windup: "Wind-up", action: "Action", end: "End" };

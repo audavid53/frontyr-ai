@@ -2,7 +2,7 @@
 // standing point; the solver makes the motion. rigBeat aims a recipe at what the words name, brings the body
 // close enough, and gives the springs the strength the job needs.
 import type { Vec3 } from "@/lib/types";
-import { bodyAt, compile, originOf, phases, propAt, rotY, snapshot, solidsFor, type Compiled } from "./engine";
+import { bodyAt, carried, compile, originOf, phases, propAt, rotY, snapshot, solidsFor, type Compiled } from "./engine";
 import { makeBeat } from "./make";
 import { carry, foldOver, fromRig } from "./rig";
 import { RIG_BALLS, type AnimDoc, type AnimElement, type Beat, type Flip, type RigBall, type RigMove, type RigPose, type RigTouch } from "./types";
@@ -128,6 +128,9 @@ export const ACTIONS: Record<string, Recipe> = {
 export const isAction = (move: string) => Object.hasOwn(ACTIONS, move);
 const TOUCH: Record<string, Omit<RigTouch, "with">> = { punch: { kind: "hit", limb: "handR" }, slam: { kind: "hit", limb: "handR" }, kick: { kind: "hit", limb: "footR" }, stomp: { kind: "hit", limb: "footR" }, throw: { kind: "throw", limb: "handR" }, push: { kind: "push", limb: "both" }, pick: { kind: "pick", limb: "handR" }, catch: { kind: "catch", limb: "handR" } };
 
+/** One strong action of the whole body, against a quiet one: the camera, the drawings and the sound treat them differently. */
+export const isForce = (b: Beat) => isAction(b.move) || (!!b.rig && b.move === "idle" && (b.rig.air || !!b.rig.touch || !!b.rig.fall || Math.hypot(b.rig.end.hips[0], b.rig.end.hips[2]) > 0.5));
+
 /** The recipe on its own, straight ahead. */
 export function recipe(move: string, ask: Partial<Ask> = {}): RigMove | null {
   const r = ACTIONS[move]?.({ far: move === "jump" || move === "leap" ? 1.2 : move === "flip" ? (ask.flip === "back" ? -0.35 : 1.1) : 0, ...ask });
@@ -143,7 +146,8 @@ const eachPose = (r: RigMove, f: (p: RigPose) => RigPose): RigMove => ({ ...r, w
 /** Seconds the physics takes for this beat, as its phases. */
 export function fitSecs(c: Compiled, b: Beat): Pick<Beat, "dur" | "antic" | "settle"> | null {
   const s = c.rigs.get(b.id)?.secs;
-  if (!s) return null;
+  // A way takes as long as it is, and a line as long as it takes to say.
+  if (!s || carried(b) || b.speech?.line.trim()) return null;
   const r = (v: number) => Math.round(v * 100) / 100;
   const go = s.action * (b.rig?.pace ?? 1);
   return { dur: r(s.antic + go + s.settle), antic: { ...b.antic, secs: r(s.antic) }, settle: { ...b.settle, secs: r(s.settle) } };

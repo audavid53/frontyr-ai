@@ -6,7 +6,7 @@ import { compose, shotCamera } from "@/lib/beats/compose";
 import { bodyAt, propAt } from "@/lib/beats/engine";
 import { heldShot } from "@/lib/beats/make";
 import type { Shot } from "@/lib/beats/types";
-import { useEditorApi, usePlayer, useView } from "./state";
+import { letGo, mayEdit, useEditorApi, usePlayer, useView } from "./state";
 
 const RAD = Math.PI / 180;
 
@@ -71,6 +71,7 @@ export function PlanView() {
     const from = at(e.nativeEvent, on);
     let moved = false;
     const onMove = (ev: PointerEvent) => {
+      if (!useView.getState().editing && !moved && Math.hypot(at(ev, on)[0] - from[0], at(ev, on)[1] - from[1]) >= W * 0.008) return void mayEdit();
       const p = at(ev, on);
       if (!moved && Math.hypot(p[0] - from[0], p[1] - from[1]) < W * 0.008) return;
       moved = true;
@@ -104,7 +105,7 @@ export function PlanView() {
             <path d="M1 0H0V1" fill="none" stroke="#dfe8d2" strokeWidth={u * 0.18} />
           </pattern>
         </defs>
-        <rect x={view.x - 60} y={view.z - 60} width={120} height={120} fill="url(#plan-grid)" />
+        <rect x={view.x - 60} y={view.z - 60} width={120} height={120} fill="url(#plan-grid)" onClick={letGo} />
         <polygon points={`${cam.pos[0]},${cam.pos[2]} ${ray(half)} ${ray(-half)}`} fill="#3ba7f5" fillOpacity={0.13} />
         {[-1, 1].map((s) => (
           <line key={s} x1={cam.pos[0]} y1={cam.pos[2]} x2={cam.pos[0] + Math.sin(dir + (s * half) / 3) * far} y2={cam.pos[2] + Math.cos(dir + (s * half) / 3) * far} stroke="#3ba7f5" strokeOpacity={0.6} strokeWidth={u * 0.22} strokeDasharray={`${u} ${u}`} />

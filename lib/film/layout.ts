@@ -2,6 +2,7 @@
 // action becomes a beat with its travel and physics (shown as held drawings until its motion is generated), lines and
 // sounds are tied to the action they belong to, and the camera rules frame and cut it.
 import { castFor } from "@/lib/beats/cast";
+import { physical } from "@/lib/beats/physical";
 import { actOut, elementFromCharacter, readBeats, sayFor } from "@/lib/beats/direct";
 import { compose } from "@/lib/beats/compose";
 import { keepApart, onFloor, playBall, playShuttle } from "@/lib/beats/contacts";
@@ -114,7 +115,7 @@ function perform(doc: AnimDoc, scene: FilmScene, pieces: Piece[]): { beats: Beat
     if (s.action.trim()) {
       const read = readBeats(s.action, doc, who, t).map((b) => overTheWall(doc, b, pieces));
       if (!read.length) unread++;
-      made = (read.length ? actOut(doc, read) : [waitFor(who, s, t)]).map((b) => ({ ...b, held: true, from: s.id }));
+      made = (read.length ? actOut(doc, read) : physical(doc, waitFor(who, s, t))).map((b) => ({ ...b, held: true, from: s.id }));
       if (ENTERS.test(s.action.toLowerCase())) made = made.map((b) => (/^(?:walk|run|sneak)$/.test(b.move) && b.el !== lead ? comeIn(b, doc.elements.find((e) => e.id === b.el)!.facing > 0) : b));
       if (ENTERS.test(s.action.toLowerCase()))
         for (const e of doc.elements) {
@@ -133,7 +134,8 @@ function perform(doc: AnimDoc, scene: FilmScene, pieces: Piece[]): { beats: Beat
       const el = elOf(l.who) ?? who;
       const said = sayFor(l.text);
       const b = makeBeat(el, "talk", r(at), { held: true, from: s.id, label: `Says “${l.text.slice(0, 28)}${l.text.length > 28 ? "…" : ""}”`, text: `${l.delivery ? `${l.delivery}: ` : ""}“${l.text}”`, action: `Speaks: “${l.text}”`, dur: r(said + 0.6), antic: { secs: 0.2, text: "Breathes in." }, settle: { secs: 0.4, text: "Holds the thought." }, feeling: 0.5, speech: { line: l.text.slice(0, 600), energy: /shout|yell|scream|loud|angr|excit/i.test(l.delivery) || /!$/.test(l.text) ? 0.9 : /whisper|quiet|soft|mutter/i.test(l.delivery) ? 0.2 : 0.5 } });
-      talk.push(b);
+      const [said1] = physical({ ...doc, beats: [...doc.beats, ...talk] }, b);
+      talk.push(said1);
       audio.push({ id: uid("au"), kind: "voice", text: l.text, delivery: l.delivery, who: el, at: 0.2, dur: r(said), tie: b.id, volume: 1, auto: true });
       at += b.dur - 0.25;
     }

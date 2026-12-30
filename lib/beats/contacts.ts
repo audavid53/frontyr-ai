@@ -4,7 +4,7 @@
 import type { Vec3 } from "@/lib/types";
 import { clamp } from "@/lib/utils";
 import { spotsOf, type Piece } from "@/lib/world/kit";
-import { bodyAt, centreAt, compile, type Compiled } from "./engine";
+import { carried, bodyAt, centreAt, compile, type Compiled } from "./engine";
 import { makeBeat } from "./make";
 import type { AnimDoc, AnimElement, Ball, Beat, Touch } from "./types";
 
@@ -90,7 +90,7 @@ export function keepApart(doc: AnimDoc, beats: Beat[]): Beat[] {
   for (let turn = 0; turn < 4; turn++) {
     const hit = clashes(all(), from, to)[0];
     if (!hit) break;
-    const mover = now.filter((b) => (b.el === hit.a || b.el === hit.b) && !b.rig && !b.poses && !b.free && Math.hypot(b.path.to[0], b.path.to[2]) > 0.8 && hit.t >= b.start - 0.1 && hit.t <= b.start + b.dur + 0.1)[0];
+    const mover = now.filter((b) => (b.el === hit.a || b.el === hit.b) && (!b.rig || carried(b)) && !b.poses && !b.free && Math.hypot(b.path.to[0], b.path.to[2]) > 0.8 && hit.t >= b.start - 0.1 && hit.t <= b.start + b.dur + 0.1)[0];
     if (!mover) break;
     const tries = [0.8, -0.8, 1.2, -1.2, 1.7, -1.7].map((bend) => ({ ...mover, path: { ...mover.path, shape: "curve" as const, bend } }));
     const before = now;

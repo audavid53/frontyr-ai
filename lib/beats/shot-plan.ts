@@ -4,7 +4,8 @@
 import { clamp, uid } from "@/lib/utils";
 import type { Vec3 } from "@/lib/types";
 import { compose, project, review, shotCamera } from "./compose";
-import { ballAt, bodyAt, centreAt, compile, phases, type Compiled } from "./engine";
+import { isForce } from "./actions";
+import { ballAt, bodyAt, carried, centreAt, compile, phases, type Compiled } from "./engine";
 import { makeShot } from "./make";
 import { moveOf } from "./moves";
 import { SIZES, type AnimDoc, type Beat, type CameraMoveId, type Composition, type Shot, type Size } from "./types";
@@ -49,9 +50,9 @@ export type ShotNote = Partial<Pick<Shot, "size" | "rule" | "move">>;
 
 export function cueFromBeat(b: Beat): Cue {
   const line = !!b.speech?.line.trim();
-  const travels = b.rig ? Math.hypot(b.rig.end.hips[0], b.rig.end.hips[2]) > 0.8 : Math.hypot(b.path.to[0], b.path.to[2]) > 0.8;
+  const travels = b.rig && !carried(b) ? Math.hypot(b.rig.end.hips[0], b.rig.end.hips[2]) > 0.8 : Math.hypot(b.path.to[0], b.path.to[2]) > 0.8;
   const m = moveOf(b.move);
-  const body = !!b.rig || (!line && !b.poses && b.move !== "sneak" && (!!m.gait || (m.region === "body" && travels)));
+  const body = isForce(b) || (!line && !b.poses && b.move !== "sneak" && (!!m.gait || (m.region === "body" && travels)));
   const hot = b.intent === "panicked" || b.intent === "angry";
   const pace: Pace = line ? "talk" : b.intent === "sneaky" || b.move === "sneak" ? "tense" : body ? (b.move === "walk" && !hot ? "calm" : "fast") : hot ? "tense" : "calm";
   return {
