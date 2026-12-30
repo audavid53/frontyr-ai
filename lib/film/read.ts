@@ -203,9 +203,13 @@ function soundIn(action: string): string {
   return heard ? cap(heard.replace(/\s+and\s.*$/, "")) : "";
 }
 
-export function readStory(text: string): ReadStory {
+/** `brought`: people who are in the film already. They are recognised by name, whatever they are called. */
+export function readStory(text: string, brought: string[] = []): ReadStory {
   const clean = text.replace(/\r/g, "").replace(/[ \t]+/g, " ").trim();
-  const characters = peopleIn(clean);
+  const has = (name: string, inside: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[^\p{L}\p{N} ]/gu, ".")}(?![\\p{L}\\p{N}])`, "iu").test(inside);
+  const cameUp = brought.filter((n) => n.trim() && has(n, clean));
+  // "Captain Ama" is one person, not a captain and an Ama.
+  const characters = [...cameUp.map((name) => ({ name, description: "" })), ...peopleIn(clean).filter((c) => !cameUp.some((n) => has(c.name, n)))];
   // Names above their lines count as people too.
   for (const m of clean.matchAll(/^([A-Z][\w'-]*(?: [A-Z][\w'-]*)?)(?:\s*\([^)]*\))?:\s/gm)) {
     const name = m[1] === m[1].toUpperCase() ? cap(m[1].toLowerCase()) : m[1];
@@ -232,7 +236,7 @@ export function readStory(text: string): ReadStory {
   const known = characters.slice(0, 2).map((c) => c.name).join(" and ");
   const title = line.split(/\s+/).length > 7 && known ? known : line.replace(/[“”".!?]/g, "").split(/\s+/).slice(0, 7).join(" ").replace(/(?:\s+(?:a|an|the|to|into|in|on|at|of|and|with|from|for|his|her|their|through|across|over))+$/i, "");
   // Somebody has to be on stage: a pronoun story is about one nameless hero.
-  if (!characters.length && /\b(?:he|she|they|someone|person|people|man|woman)\b/i.test(clean)) characters.push({ name: "Hero", description: "" });
+  if (!characters.length && /\b(?:he|she|they|someone|person|people|man|woman)\b/i.test(clean)) characters.push({ name: brought[0] ?? "Hero", description: "" });
   if (!cast.length && characters[0]) for (const s of scenes) for (const b of s.beats) if (!b.who.length && PRONOUN.test(b.action)) b.who = [characters[0].name];
   return { title: cap(title), scenes, characters, places: [...places.values()] };
 }
