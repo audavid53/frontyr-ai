@@ -54,6 +54,11 @@ export async function putObject(key: string, body: ArrayBuffer | Uint8Array, con
   return `/media/${key}`;
 }
 
+export async function removeObject(path: string): Promise<void> {
+  const { error } = await must().storage.from(env.mediaBucket).remove([path]);
+  dbError(error);
+}
+
 /** A signed URL a provider (or the browser) can fetch. */
 export async function signedUrl(path: string, seconds = 3600): Promise<string> {
   const { data, error } = await must().storage.from(env.mediaBucket).createSignedUrl(path, seconds);

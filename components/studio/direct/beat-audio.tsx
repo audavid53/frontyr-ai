@@ -11,7 +11,9 @@ import { stretch } from "@/lib/scene/ops";
 import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
 import type { DialogueClip, DirectedBeat, Project, SoundClip } from "@/lib/types";
-import { generateClipAudio, VoicePicker } from "../timeline/panels";
+import { canSpeak, lineCost, NO_VOICE } from "@/lib/voice-line";
+import { generateClipAudio } from "../timeline/panels";
+import { VoicePicker } from "../voice-picker";
 
 const lengthOf = (url: string) =>
   new Promise<number | undefined>((ok) => {
@@ -37,12 +39,15 @@ export function fitLine(b: DirectedBeat, lineId: string, seconds: number) {
 
 export function BeatAudio({ project, beat }: { project: Project; beat: DirectedBeat }) {
   const update = useProjects((s) => s.update);
-  const { audio, prices } = useCredits();
+  const credits = useCredits();
+  const { audio, prices } = credits;
   const [busy, setBusy] = useState("");
   const locked = beat.status === "approved";
   const lines = beat.lines.filter((l) => !l.audio?.url);
   const fx = beat.sound.trim() && !/^(none|silence)$/i.test(beat.sound.trim()) && !beat.soundAudio?.url;
-  const voice = prices?.audioVoice ?? 1;
+  const speaker = (l: { who: string }) => project.characters.find((c) => c.id === l.who)?.elevenVoice;
+  const voice = lines.reduce((n, l) => n + lineCost(prices, speaker(l)), 0);
+  const speakable = lines.every((l) => canSpeak(credits, speaker(l)));
   const speakers = project.characters.filter((c) => beat.lines.some((l) => l.who === c.id));
   const clip = (id: string) => project.timeline.clips.find((c): c is DialogueClip | SoundClip => c.id === id);
 
@@ -92,8 +97,8 @@ export function BeatAudio({ project, beat }: { project: Project; beat: DirectedB
       ))}
       <div className="flex gap-2">
         {lines.length ? (
-          <Button size="sm" variant="soft" className="h-10 flex-1" disabled={!audio || locked || !!busy} onClick={() => run("lines")}>
-            {busy === "lines" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} Voice {lines.length} line{lines.length > 1 ? "s" : ""}, {lines.length * voice} credit{lines.length * voice === 1 ? "" : "s"}
+          <Button size="sm" variant="soft" className="h-10 flex-1" disabled={!speakable || locked || !!busy} onClick={() => run("lines")}>
+            {busy === "lines" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} Voice {lines.length} line{lines.length > 1 ? "s" : ""}, {voice ? `${voice} credit${voice === 1 ? "" : "s"}` : "free"}
           </Button>
         ) : null}
         {fx ? (
@@ -102,7 +107,7 @@ export function BeatAudio({ project, beat }: { project: Project; beat: DirectedB
           </Button>
         ) : null}
       </div>
-      {!audio && (lines.length || fx) ? <p className="text-xs text-muted-foreground">Generated audio needs ELEVENLABS_API_KEY in the app&apos;s settings. Until then, lines play in this browser&apos;s voice.</p> : null}
+      {(lines.length && !speakable) || (fx && !audio) ? <p className="text-xs text-muted-foreground">{NO_VOICE}</p> : null}
     </div>
   );
 }

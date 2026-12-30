@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { CircleNotch, Cube, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
 import { CharacterCard, PlaceCard, StyleCardView, writeWorld } from "@/components/studio/phases/world-cards";
-import { VoicePicker } from "@/components/studio/timeline/panels";
+import { VoiceDials, VoicePicker } from "@/components/studio/voice-picker";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
@@ -163,6 +163,7 @@ export function WorldPage({ project }: { project: Project }) {
             <section className="mb-3">
               <h3 className="mb-2 text-sm font-extrabold">Voice</h3>
               <VoicePicker value={c.elevenVoice} color={c.color} onChange={(id) => update(project.id, (d) => void (d.characters.find((x) => x.id === c.id)!.elevenVoice = id))} />
+              <VoiceDials key={c.id} projectId={project.id} c={c} />
             </section>
             <CharacterCard project={project} c={c} />
           </>

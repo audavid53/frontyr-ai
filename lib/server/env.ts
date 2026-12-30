@@ -17,6 +17,8 @@ export const env = {
   modelFast: e.OPENAI_FAST_MODEL || "gpt-5.4-mini",
   modelImage: e.OPENAI_IMAGE_MODEL || "gpt-image-2",
   modelTts: e.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",
+  /** Hears whether a speaker agreed to have their voice copied. */
+  modelTranscribe: e.OPENAI_TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe",
   dailyAiLimit: Number(e.AI_DAILY_LIMIT ?? 150),
   signupCredits: Number(e.SIGNUP_CREDITS ?? 40),
   devCredits: Number(e.DEV_CREDITS ?? 1000),
@@ -47,6 +49,7 @@ export const env = {
   runpodKey: e.RUNPOD_API_KEY || "",
   runpodUnimate: e.RUNPOD_UNIMATE_ENDPOINT_ID || "",
   runpodBlender: e.RUNPOD_BLENDER_ENDPOINT_ID || "",
+  runpodVoice: e.RUNPOD_VOICE_ENDPOINT_ID || "",
 };
 
 export const features = {
@@ -65,6 +68,8 @@ export const features = {
   tripo: !!(env.tripoKey && env.supabaseUrl && env.supabaseSecret),
   unimate: !!(env.runpodKey && env.runpodUnimate && env.supabaseUrl && env.supabaseSecret),
   blender: !!(env.runpodKey && env.runpodBlender && env.supabaseUrl && env.supabaseSecret),
+  /** The user's own voices, spoken by Chatterbox on RunPod. */
+  voices: !!(env.runpodKey && env.runpodVoice && env.supabaseUrl && env.supabaseSecret),
 };
 
 export function secretKey(): Uint8Array {

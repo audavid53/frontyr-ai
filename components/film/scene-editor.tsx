@@ -28,7 +28,8 @@ import { useCredits } from "@/lib/use-credits";
 import { useMe } from "@/lib/use-me";
 import { cn } from "@/lib/utils";
 import { placeWithSet } from "@/lib/world/look";
-import { missingAudio, recordAudio, tooMany } from "./audio";
+import { canSpeak, lineCost } from "@/lib/voice-line";
+import { missingAudio, recordAudio, tooMany, voiceOf } from "./audio";
 import { ExportPanel, Takes } from "./export-panel";
 import { SoundTrack } from "./sound-track";
 import { BoardOverlay, Storyboard } from "./storyboard";
@@ -201,13 +202,15 @@ function ViewMenu({ id }: { id: string }) {
 function Actions() {
   const { project, scene, doc, step, aspect, show } = useEditorApi();
   const updateScene = useProjects((s) => s.updateScene);
-  const { audio, prices } = useCredits();
+  const credits = useCredits();
+  const { prices } = credits;
   const me = useMe();
   const sel = useView((s) => s.sel);
   const [busy, setBusy] = useState("");
   const stop = useRef(false);
   const silent = missingAudio(doc.audio);
-  const cost = silent.reduce((n, a) => n + (a.kind === "voice" ? (prices?.audioVoice ?? 1) : (prices?.audioSfx ?? 2)), 0);
+  const audio = silent.every((a) => (a.kind === "voice" ? canSpeak(credits, voiceOf(project, scene.id, a)) : credits.audio));
+  const cost = silent.reduce((n, a) => n + (a.kind === "voice" ? lineCost(prices, voiceOf(project, scene.id, a)) : (prices?.audioSfx ?? 2)), 0);
   const held = doc.beats.filter((b) => b.held).sort((a, b) => a.start - b.start);
   const chosen = sel?.kind === "beat" ? held.find((b) => b.id === sel.id) : undefined;
   const todo = chosen ? [chosen] : held;
@@ -310,7 +313,7 @@ function Actions() {
     return doc.elements.length ? (
       <div className={row}>
         {isBehind(scene) ? <Button size="sm" variant="primary" className={pill} onClick={() => void again()}><ArrowsClockwise weight="bold" /> The script changed. Lay it out again</Button> : null}
-        {silent.length ? <Button size="sm" className={pill} disabled={!audio} title={audio ? "" : "Needs an ElevenLabs key on the server. Stand-in sounds play until then."} onClick={() => void record()}><SpeakerHigh weight="fill" className="text-[#f25ca2]" /> Record {silent.length === 1 ? "the sound" : `all ${silent.length} sounds`}{audio ? ` · ${cost} credits` : ""}</Button> : null}
+        {silent.length ? <Button size="sm" className={pill} disabled={!audio} title={audio ? "" : "A voice or effect here is not set up on the server yet. Stand-in sounds play until then."} onClick={() => void record()}><SpeakerHigh weight="fill" className="text-[#f25ca2]" /> Record {silent.length === 1 ? "the sound" : `all ${silent.length} sounds`}{audio ? ` · ${cost} credits` : ""}</Button> : null}
         {doc.beats.length ? <Button size="sm" className={pill} onClick={cut}><Scissors weight="fill" className="text-[#ff9f1c]" /> Cut it again</Button> : null}
       </div>
     ) : null;

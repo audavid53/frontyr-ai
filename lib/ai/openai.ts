@@ -89,6 +89,17 @@ export async function speech(text: string, voice: string, instructions: string):
   }
 }
 
+/** The words in a short recording. */
+export async function transcribe(bytes: Uint8Array, name: string): Promise<string> {
+  try {
+    const file = await toFile(bytes, name, { type: "audio/wav" });
+    return (await openai().audio.transcriptions.create({ model: env.modelTranscribe, file, language: "en" })).text;
+  } catch (e) {
+    if (e instanceof OpenAI.APIError) throw new HttpError(502, `OpenAI: ${e.message}`);
+    throw e;
+  }
+}
+
 /** Image-to-image: regenerate from an existing picture (reference or previous generation). */
 export async function editImage(source: { bytes: Uint8Array; mime: string }, prompt: string, aspect: "square" | "portrait" | "landscape"): Promise<{ b64: string; mime: string }> {
   const size = aspect === "portrait" ? "1024x1536" : aspect === "landscape" ? "1536x1024" : "1024x1024";

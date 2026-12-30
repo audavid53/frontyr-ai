@@ -6,15 +6,20 @@ import type { AudioClip } from "@/lib/beats/types";
 import { fitLine } from "@/lib/film/film";
 import { useProjects } from "@/lib/store";
 import type { Project } from "@/lib/types";
+import { speakLine } from "@/lib/voice-line";
 import { DEFAULT_VOICE, ELEVEN_VOICES } from "@/lib/voices";
 import { load } from "./sound-track";
+
+const speaker = (p: Project, sceneId: string, a: AudioClip) => {
+  const el = p.film?.scenes.find((s) => s.id === sceneId)?.anim.elements.find((e) => e.id === a.who);
+  return p.characters.find((c) => c.id === el?.refId);
+};
 
 /** The voice a line is spoken in: its own, the character's, or one per character so two people never sound alike. */
 export function voiceOf(p: Project, sceneId: string, a: AudioClip): string {
   if (a.voice) return a.voice;
-  const doc = p.film?.scenes.find((s) => s.id === sceneId)?.anim;
-  const el = doc?.elements.find((e) => e.id === a.who);
-  const i = p.characters.findIndex((c) => c.id === el?.refId);
+  const c = speaker(p, sceneId, a);
+  const i = c ? p.characters.indexOf(c) : -1;
   return p.characters[i]?.elevenVoice ?? ELEVEN_VOICES[Math.max(0, i) % ELEVEN_VOICES.length]?.id ?? DEFAULT_VOICE;
 }
 
@@ -28,8 +33,8 @@ export async function recordAudio(projectId: string, sceneId: string, ids: strin
     const a = p?.film?.scenes.find((s) => s.id === sceneId)?.anim.audio?.find((x) => x.id === id);
     if (!p || !a) continue;
     on.step(made);
-    const body = a.kind === "voice" ? { kind: "voice", text: a.text, delivery: a.delivery ?? "", voice: voiceOf(p, sceneId, a) } : { kind: "sfx", text: a.kind === "ambience" ? `${a.text}, steady background, seamless loop` : a.text, seconds: a.kind === "ambience" ? 20 : Math.min(22, Math.max(0.5, Math.round(a.dur * 10) / 10)) };
-    const { url } = await api<{ url: string }>("/api/ai/audio", body);
+    const body = { kind: "sfx", text: a.kind === "ambience" ? `${a.text}, steady background, seamless loop` : a.text, seconds: a.kind === "ambience" ? 20 : Math.min(22, Math.max(0.5, Math.round(a.dur * 10) / 10)) };
+    const url = a.kind === "voice" ? await speakLine({ text: a.text, delivery: a.delivery, voice: voiceOf(p, sceneId, a), tune: speaker(p, sceneId, a)?.voiceTune }) : (await api<{ url: string }>("/api/ai/audio", body)).url;
     const secs = a.kind === "voice" ? (await load(url))?.duration : undefined;
     useProjects.getState().updateScene(projectId, sceneId, (s) => {
       const x = s.anim.audio?.find((y) => y.id === id);

@@ -11,12 +11,15 @@ import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
 import type { DialogueClip, Project, SoundClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { generateClipAudio, VoicePicker } from "./panels";
+import { canSpeak, lineCost, NO_VOICE } from "@/lib/voice-line";
+import { VoicePicker } from "../voice-picker";
+import { generateClipAudio } from "./panels";
 
 export function AudioBatch({ project }: { project: Project }) {
   const update = useProjects((s) => s.update);
   const t = useEditor((s) => s.t);
-  const { audio, prices } = useCredits();
+  const credits = useCredits();
+  const { prices } = credits;
   const [effects, setEffects] = useState(true);
   const [redo, setRedo] = useState(false);
   const [done, setDone] = useState<number | null>(null);
@@ -26,7 +29,9 @@ export function AudioBatch({ project }: { project: Project }) {
   const sfx = project.timeline.clips.filter((c): c is SoundClip => c.kind === "sfx" && inBeat(c));
   const todo = [...lines, ...(effects ? sfx : [])].filter((c) => redo || c.audio?.source !== "tts" || !c.audio.url);
   const speakers = project.characters.filter((c) => lines.some((l) => l.characterId === c.id));
-  const cost = todo.reduce((n, c) => n + (c.kind === "dialogue" ? (prices?.audioVoice ?? 1) : (prices?.audioSfx ?? 2)), 0);
+  const voiceOf = (c: DialogueClip) => project.characters.find((x) => x.id === c.characterId)?.elevenVoice;
+  const audio = todo.every((c) => (c.kind === "dialogue" ? canSpeak(credits, voiceOf(c)) : credits.audio));
+  const cost = todo.reduce((n, c) => n + (c.kind === "dialogue" ? lineCost(prices, voiceOf(c)) : (prices?.audioSfx ?? 2)), 0);
 
   const run = async () => {
     setDone(0);
@@ -41,7 +46,7 @@ export function AudioBatch({ project }: { project: Project }) {
         ok++;
       } catch (e) {
         toast(`${clip.kind === "dialogue" ? "A line" : "An effect"} failed: ${e instanceof Error ? e.message : "error"}`, "error");
-        if (e instanceof Error && /ELEVENLABS|credits|limit/i.test(e.message)) break;
+        if (e instanceof Error && /ELEVENLABS|RUNPOD|credits|limit/i.test(e.message)) break;
       }
       setDone((n) => (n ?? 0) + 1);
     }
@@ -70,7 +75,7 @@ export function AudioBatch({ project }: { project: Project }) {
         <Sparkle weight="fill" className={cn(done !== null && "animate-spin")} />
         {done !== null ? `Generating ${done + 1} of ${todo.length}…` : `Generate ${todo.length} clip${todo.length === 1 ? "" : "s"} · ${cost} credits`}
       </Button>
-      {!audio ? <p className="text-[11px] text-muted-foreground">Needs ELEVENLABS_API_KEY on the server.</p> : null}
+      {!audio ? <p className="text-[11px] text-muted-foreground">{NO_VOICE}</p> : null}
     </div>
   );
 }

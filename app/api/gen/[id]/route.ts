@@ -3,7 +3,7 @@ import { env } from "@/lib/server/env";
 import { finishGen, getGen, publicGen, type GenJob } from "@/lib/server/gen-jobs";
 import { generationDownload } from "@/lib/server/providers";
 import { mediaKey, putObject } from "@/lib/server/storage";
-import { runpodStatus, tripoStatus, workerError } from "@/lib/server/workers";
+import { runpodStatus, tripoStatus, voiceError, workerError } from "@/lib/server/workers";
 
 export const maxDuration = 120;
 
@@ -20,6 +20,14 @@ async function settle(job: GenJob): Promise<GenJob> {
       const url = t.output?.pbr_model ?? t.output?.model_url;
       if (t.status !== "success" || !url) return job;
       return finishGen(job, { status: "succeeded", output_url: await store(await generationDownload(url, MAX_MODEL)) });
+    }
+    if (job.kind === "voice") {
+      const r = await runpodStatus<{ takes?: { mp3_b64?: string }[] }>(env.runpodVoice, job.ref);
+      if (r.status === "IN_QUEUE" || r.status === "IN_PROGRESS") return job;
+      if (r.status !== "COMPLETED") return finishGen(job, { status: "failed", error: voiceError(r.error ?? "") });
+      const mp3 = r.output?.takes?.[0]?.mp3_b64;
+      if (!mp3) return finishGen(job, { status: "failed", error: "The line could not be spoken. Try again." });
+      return finishGen(job, { status: "succeeded", output_url: await putObject(mediaKey(job.user_id, "voice", "mp3"), new Uint8Array(Buffer.from(mp3, "base64")), "audio/mpeg") });
     }
     const endpoint = job.kind === "unimate" ? env.runpodUnimate : env.runpodBlender;
     const r = await runpodStatus<{ motions?: { glb_b64?: string }[]; glb_b64?: string }>(endpoint, job.ref);

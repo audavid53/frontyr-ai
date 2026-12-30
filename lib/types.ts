@@ -361,7 +361,10 @@ export interface Character {
   images?: WorldImage[];
   ttsVoice?: string;
   /** ElevenLabs voice id (lib/voices.ts) used for this character's lines. */
+  /** A stock voice's id, or one of the user's own ("vo_…"). */
   elevenVoice?: string;
+  /** How an own voice is performed (lib/voice-tune.ts). */
+  voiceTune?: { emotion?: number; pace?: number; variation?: number; language?: string };
   prompt: string; // compiled appearance prompt for image/video models
   imageUrl?: string;
   refUrl?: string;
