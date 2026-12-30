@@ -4,11 +4,12 @@
 import { useState } from "react";
 import { Books, CircleNotch, Cube, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
 import { CharacterCard, PlaceCard, StyleCardView, writeWorld } from "@/components/studio/phases/world-cards";
-import { VoiceDials, VoicePicker } from "@/components/studio/voice-picker";
+import { VoiceTag } from "@/components/studio/voice-picker";
+import { CharacterSettings } from "@/components/studio/character-settings";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
-import { makeCharacter, makePlace, setBody } from "@/lib/film/film";
+import { makeCharacter, makePlace, setBody, setTune, setVoice } from "@/lib/film/film";
 import { canDraw, drawCost, drawPlace, drawSheet, matchToPicture, unmatched } from "@/lib/pictures";
 import { useProjects } from "@/lib/store";
 import type { Character, Project } from "@/lib/types";
@@ -16,7 +17,7 @@ import { useCredits } from "@/lib/use-credits";
 import { mainPicture, SHEET, setView, sheetPicture } from "@/lib/world";
 import { Figure } from "./pictures";
 import { wash } from "./look";
-import { BodyDials, PlacePicture } from "./sound-fields";
+import { PlacePicture } from "./sound-fields";
 import { SaveToLibrary } from "@/components/saved/save-button";
 import { SavedPicker } from "@/components/saved/picker";
 import { addCharacter as bringCharacter, addPlace as bringPlace, type SavedKind } from "@/lib/saved/items";
@@ -129,6 +130,7 @@ export function WorldPage({ project }: { project: Project }) {
                   <span className="mt-0.5 block text-xs font-semibold text-muted-foreground">
                     {feel(x.body?.mass, 0.5, ["Light", "Average weight", "Heavy"])}, {feel(x.body?.squash, 1, ["stiff", "natural", "rubbery"])}
                   </span>
+                  <VoiceTag c={x} />
                 </span>
               </button>
             );
@@ -158,7 +160,7 @@ export function WorldPage({ project }: { project: Project }) {
           </div>
         </div>
       </div>
-      <Sheet open={!!(c || e || open?.kind === "style")} onClose={() => setOpen(null)} title={c?.name ?? e?.name ?? "Drawing style"} className="max-w-[560px]">
+      <Sheet open={!!(c || e || open?.kind === "style")} onClose={() => setOpen(null)} title={c?.name ?? e?.name ?? "Drawing style"} className={c ? "max-w-[860px]" : "max-w-[560px]"}>
         {c ? (
           <>
             <input key={c.id} aria-label="Name" defaultValue={c.name} maxLength={60} onBlur={(ev) => ev.target.value.trim() && ev.target.value !== c.name && update(project.id, (d) => {
@@ -166,17 +168,17 @@ export function WorldPage({ project }: { project: Project }) {
               x.name = ev.target.value.trim();
               for (const s of d.film?.scenes ?? []) for (const el of s.anim.elements) if (el.refId === c.id) el.name = x.name;
             })} className="mb-3 h-11 w-full rounded-2xl border border-border px-4 text-lg font-extrabold outline-none focus:border-brand-400" />
-            <section className="mb-3 rounded-[24px] p-4" style={{ background: wash(c.color, 14) }}>
-              <h3 className="mb-1 text-sm font-extrabold">Body</h3>
-              <BodyDials value={c.body ?? {}} onDone={(b) => update(project.id, (d) => setBody(d, c.id, b))} />
-              <p className="mt-1.5 text-xs leading-snug text-foreground/70">Weight changes how long {c.name} winds up and how deep they land. Squash is how far the body gives and stretches. Used in every scene.</p>
-            </section>
-            <section className="mb-3">
-              <h3 className="mb-2 text-sm font-extrabold">Voice</h3>
-              <VoicePicker value={c.elevenVoice} color={c.color} onChange={(id) => update(project.id, (d) => void (d.characters.find((x) => x.id === c.id)!.elevenVoice = id))} />
-              <VoiceDials key={c.id} projectId={project.id} c={c} />
-            </section>
-            <CharacterCard project={project} c={c} />
+            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[280px_minmax(0,1fr)]">
+              <div className="md:sticky md:top-0"><CharacterCard key={c.id} project={project} c={c} picturesOnly /></div>
+              <CharacterSettings
+                key={`s-${c.id}`}
+                c={c}
+                set={(fn) => update(project.id, (d) => { const x = d.characters.find((y) => y.id === c.id); if (x) fn(x); })}
+                onBody={(b) => update(project.id, (d) => setBody(d, c.id, b))}
+                onVoice={(id) => update(project.id, (d) => setVoice(d, c.id, id))}
+                onTune={(t) => update(project.id, (d) => setTune(d, c.id, t))}
+              />
+            </div>
           </>
         ) : e ? (
           <>

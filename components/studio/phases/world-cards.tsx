@@ -17,6 +17,7 @@ import { saveVersion, useProjects } from "@/lib/store";
 import type { Character, Environment, Project, StyleCard } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CHARACTER_VIEWS, SHEET, sheetPicture, mainPicture, offlineWorld, outOfDate, PLACE_VIEWS, setView, viewPicture } from "@/lib/world";
+import { Figure } from "@/components/film/pictures";
 import { ImageActions, useImageActions } from "../media-card";
 
 type Tab = "characters" | "places" | "style";
@@ -115,7 +116,7 @@ const Field = ({ label, value, onChange, single }: { label: string; value: strin
 );
 
 /** The pictures of one card: pick a view, see it, make it. Views after the first are drawn from the first. */
-function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }: { card: Character | Environment; views: readonly string[]; kind: "character" | "environment"; title: string; prompt: string; style: string; aspect: "portrait" | "landscape"; color?: string; onSet: (view: string, url: string, source: "generated" | "uploaded") => void }) {
+function Views({ card, views, kind, title, prompt, style, aspect, color, drawing, onSet }: { /** Shown until there is a first picture. */ drawing?: React.ReactNode; card: Character | Environment; views: readonly string[]; kind: "character" | "environment"; title: string; prompt: string; style: string; aspect: "portrait" | "landscape"; color?: string; onSet: (view: string, url: string, source: "generated" | "uploaded") => void }) {
   const [view, setV] = useState<string>(() => (views.includes(SHEET) && viewPicture(card, SHEET, views[0]) ? SHEET : views[0]));
   const first = views[0];
   const pic = viewPicture(card, view, first);
@@ -141,7 +142,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
         {pic ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={pic.url} alt={`${title}, ${view.toLowerCase()}`} className="size-full object-contain" />
-        ) : (
+        ) : drawing && isFirst ? drawing : (
           <div className="grid size-full place-items-center px-8 text-center text-sm text-muted-foreground">{view === SHEET && !pic ? "Outfit from the front without the head, from behind, and the face close up. This is the picture video models are given." : !isFirst && !main ? `Make the ${first.toLowerCase()} first. The other views are drawn from it, so they match.` : `No ${view.toLowerCase()} picture yet.`}</div>
         )}
         {outOfDate(card, pic) ? <span className="absolute inset-x-3 bottom-3 rounded-xl bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900">Drawn from an earlier {first.toLowerCase()} picture. Generate it again to match.</span> : null}
@@ -155,7 +156,7 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
         ))}
       </div>
       {isFirst || main || view === SHEET ? (
-        <div className="px-3 pt-3">
+        <div className="p-3">
           <ImageActions key={view} actions={actions} hasImage={!!pic} />
         </div>
       ) : null}
@@ -163,16 +164,15 @@ function Views({ card, views, kind, title, prompt, style, aspect, color, onSet }
   );
 }
 
-export function CharacterCard({ project, c, children }: { project: Project; c: Character; children?: React.ReactNode }) {
+export function CharacterCard({ project, c, picturesOnly }: { project: Project; c: Character; /** The words are shown somewhere else. */ picturesOnly?: boolean }) {
   const update = useProjects((s) => s.update);
   const set = (fn: (x: Character) => void) => update(project.id, (d) => fn(d.characters.find((x) => x.id === c.id)!));
   return (
     <article className="overflow-hidden rounded-[24px] bg-white shadow-sm">
-      <Views card={c} views={CHARACTER_VIEWS} kind="character" title={c.name} prompt={characterPrompt(c)} style={project.style.prompt || project.style.look} aspect="portrait" color={c.color} onSet={(v, url, src) => set((x) => setView(x, v, "Front", url, src))} />
-      <div className="px-4 pb-4 pt-3">
+      <Views card={c} views={CHARACTER_VIEWS} kind="character" title={c.name} prompt={characterPrompt(c)} style={project.style.prompt || project.style.look} aspect="portrait" color={c.color} drawing={<Figure project={project} c={c} className="absolute inset-[6%] [&_svg]:size-full" />} onSet={(v, url, src) => set((x) => setView(x, v, "Front", url, src))} />
+      {picturesOnly ? null : <div className="px-4 pb-4 pt-3">
         <h3 className="text-xl font-extrabold">{c.name}</h3>
         <p className="text-sm text-muted-foreground">{c.role}</p>
-        {children}
         <div className="mt-2 divide-y divide-border">
           <Field label="Looks" value={c.appearance} onChange={(v) => set((x) => void (x.appearance = v))} />
           <Field label="Clothes" value={c.clothes ?? ""} onChange={(v) => set((x) => void (x.clothes = v))} />
@@ -186,7 +186,7 @@ export function CharacterCard({ project, c, children }: { project: Project; c: C
           <Field label="Voice" value={c.voice} onChange={(v) => set((x) => void (x.voice = v))} />
           <Field label="Picture prompt" value={c.prompt} onChange={(v) => set((x) => void (x.prompt = v))} />
         </div>
-      </div>
+      </div>}
     </article>
   );
 }

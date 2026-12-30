@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, FilmSlate, Plus } from "@phosphor-icons/react";
+import { VoiceTag } from "@/components/studio/voice-picker";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/chip";
 import { Sheet } from "@/components/ui/sheet";
@@ -55,6 +56,7 @@ export function LibraryPage() {
               <button key={i.id} onClick={() => setOpen(i.id)} className={tile}>
                 <SavedPicture item={i} whole className={shape} />
                 <span className="block truncate px-4 pt-2.5 text-[15px] font-extrabold">{i.name}</span>
+                {i.kind === "character" ? <span className="block px-4"><VoiceTag c={i.character} /></span> : null}
                 <span className="block truncate px-4 pb-3.5 text-xs font-semibold text-muted-foreground">{i.kind === "scene" ? i.characters.map((c) => c.name).join(", ") || "Nobody in it" : (i.kind === "character" ? i.character.description : i.place.description) || "No description yet"}</span>
               </button>
             ))}
@@ -82,7 +84,7 @@ export function LibraryPage() {
       <Sheet open={making} onClose={() => setMaking(false)} title="New character">
         <NewCharacter onMade={(id) => (setMaking(false), setOpen(id))} />
       </Sheet>
-      <Sheet open={!!item} onClose={() => setOpen(null)} title={item?.name} className="max-w-[560px]">
+      <Sheet open={!!item} onClose={() => setOpen(null)} title={item?.name} className={item?.kind === "character" ? "max-w-[860px]" : "max-w-[560px]"}>
         {item ? <ItemEditor key={item.id} item={item} onGone={() => setOpen(null)} /> : null}
         {item?.kind === "scene" ? <Button variant="primary" className="mt-3 w-full" onClick={() => filmFrom(item)}><FilmSlate weight="fill" /> Start a film with this scene</Button> : null}
       </Sheet>

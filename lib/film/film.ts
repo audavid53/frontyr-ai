@@ -76,6 +76,17 @@ export function setBody(p: Project, characterId: string, body: Body): void {
   c.body = { ...c.body, ...body };
   for (const s of p.film?.scenes ?? []) s.anim = withBody(s.anim, (e) => e.refId === characterId, c.body);
 }
+/** Gives a character a voice. Lines already recorded in the old one have to be said again. */
+export function setVoice(p: Project, characterId: string, voice: string): void {
+  const c = p.characters.find((x) => x.id === characterId);
+  if (!c || c.elevenVoice === voice) return;
+  c.elevenVoice = voice;
+  for (const s of p.film?.scenes ?? []) for (const a of s.anim.audio ?? []) if (a.kind === "voice" && !a.voice && s.anim.elements.find((e) => e.id === a.who)?.refId === characterId) a.url = undefined;
+}
+export function setTune(p: Project, characterId: string, tune: Character["voiceTune"]): void {
+  const c = p.characters.find((x) => x.id === characterId);
+  if (c) c.voiceTune = { ...c.voiceTune, ...tune };
+}
 export function withBody(doc: AnimDoc, is: (e: AnimElement) => boolean, body: Body): AnimDoc {
   const ids = new Set(doc.elements.filter(is).map((e) => e.id));
   if (!ids.size) return doc;

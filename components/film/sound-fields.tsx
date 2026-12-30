@@ -9,7 +9,7 @@ import { Pick, Section, Slide, Words } from "@/components/beats/fields";
 import { useEditorApi, useView } from "@/components/beats/state";
 import { clipStart, docEnd, type AnimElement, type AudioClip } from "@/lib/beats/types";
 import { foleyFor, groundOf, placeSound, soundClip, soundsOf } from "@/lib/film/sounds";
-import { setBody, type Body } from "@/lib/film/film";
+import { setBody, setTune, setVoice, type Body } from "@/lib/film/film";
 import { canDraft, startDrafts, stopDrafts, useDraftVoice } from "@/lib/draft-voice";
 import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
@@ -75,13 +75,8 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
       </Section>
       {voice && character ? (
         <Section title={`${character.name}'s voice`}>
-          <VoicePicker value={voiceOf(project, scene.id, a)} color={character.color} onChange={(id) => update(project.id, (p) => {
-            const c = p.characters.find((x) => x.id === character.id);
-            if (c) c.elevenVoice = id;
-            // Lines already recorded in the old voice have to be said again.
-            for (const s of p.film?.scenes ?? []) for (const x of s.anim.audio ?? []) if (x.kind === "voice" && !x.voice && s.anim.elements.find((e) => e.id === x.who)?.refId === character.id) x.url = undefined;
-          })} />
-          <VoiceDials key={character.id} projectId={project.id} c={character} />
+          <VoicePicker value={voiceOf(project, scene.id, a)} color={character.color} onChange={(id) => update(project.id, (p) => setVoice(p, character.id, id))} />
+          <VoiceDials key={character.id} c={character} onTune={(t) => update(project.id, (p) => setTune(p, character.id, t))} />
         </Section>
       ) : null}
       <Section title="Timing">
