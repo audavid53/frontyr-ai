@@ -11,7 +11,7 @@ import type { Character } from "@/lib/types";
 import { useCredits } from "@/lib/use-credits";
 import { useVoices, type OwnVoice } from "@/lib/use-voices";
 import { canSpeak, finished, lineCost, NO_VOICE, speakLine, type Job } from "@/lib/voice-line";
-import { isOwnVoice, TUNE_DEFAULTS, VOICE_LANGUAGES, writeWav, type VoiceTune } from "@/lib/voice-tune";
+import { isOwnVoice, TUNE_DEFAULTS, VOICE_LANGUAGES, soundsNigerian, writeWav, type VoiceTune } from "@/lib/voice-tune";
 import { cn } from "@/lib/utils";
 import { DEFAULT_VOICE, ELEVEN_VOICES } from "@/lib/voices";
 
@@ -214,7 +214,7 @@ function CastVoice({ words: known, name: called, onDone }: { words: string; name
     if (!cast || !pick) return;
     setBusy(true);
     try {
-      const { voice } = await api<{ voice: OwnVoice }>("/api/voices", { step: "keep", name: name.trim(), take: pick, description: cast.words });
+      const { voice } = await api<{ voice: OwnVoice }>("/api/voices", { step: "keep", name: name.trim(), language: soundsNigerian(cast.words) ? "en-ng" : "en", take: pick, description: cast.words });
       useVoices.getState().add(voice);
       toast(`${voice.name} is ready.`, "success");
       onDone(voice);
@@ -251,7 +251,8 @@ function CopyVoice({ onDone }: { onDone: (v: OwnVoice) => void }) {
   const [read, setRead] = useState<{ script: string; token: string } | null>(null);
   const [failed, setFailed] = useState("");
   const [name, setName] = useState("");
-  const [language, setLanguage] = useState("en");
+  // The Nigerian model keeps a Nigerian speaker's accent; the standard one flattens it.
+  const [language, setLanguage] = useState(() => (Intl.DateTimeFormat().resolvedOptions().timeZone === "Africa/Lagos" ? "en-ng" : "en"));
   const [agreed, setAgreed] = useState(false);
   const [clip, setClip] = useState<{ wav: Uint8Array; url: string; seconds: number } | null>(null);
   const [recorder, setRecorder] = useState<MediaRecorder | null>(null);

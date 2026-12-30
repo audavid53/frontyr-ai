@@ -21,6 +21,9 @@ export const VOICE_LANGUAGES = [
 ] as const;
 export const LANGUAGE_IDS = VOICE_LANGUAGES.map((l) => l.id) as unknown as [string, ...string[]];
 
+/** Whether a description asks for a Nigerian speaker, who then gets the Nigerian model. */
+export const soundsNigerian = (words: string) => /\b(nigerian?s?|naija|lagos|lagosian|abuja|yoruba|igbo|hausa|pidgin)\b/i.test(words);
+
 export const Tune = z.object({
   /** How strongly it is acted. */
   emotion: z.number().min(0.25).max(1.5).optional(),

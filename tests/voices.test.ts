@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { consentScript, heardConsent, isOwnVoice, performance, pickWords, readWav, writeWav } from "@/lib/voice-tune";
+import { consentScript, heardConsent, isOwnVoice, performance, pickWords, readWav, soundsNigerian, writeWav } from "@/lib/voice-tune";
 import { voiceError } from "@/lib/server/workers";
 import { isTake, readWords, signWords } from "@/lib/server/voices";
 
@@ -100,4 +100,10 @@ describe("a character's voice in a film", () => {
     setVoice(p, "ada", "vo_1");
     expect(audio[0].url).toBe("/media/y");
   });
+});
+
+it("gives a voice described as Nigerian the Nigerian model", () => {
+  expect(soundsNigerian("a warm Nigerian auntie, playful")).toBe(true);
+  expect(soundsNigerian("market trader from Lagos")).toBe(true);
+  expect(soundsNigerian("a gruff Scottish captain")).toBe(false);
 });
