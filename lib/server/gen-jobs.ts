@@ -3,11 +3,11 @@ import { charge, refund } from "./credits";
 import { HttpError } from "./errors";
 import { dbError, must, rpc, supa } from "./supabase";
 
-// Async generation jobs besides video: Tripo models/rigs and RunPod motion (UniMate, Blender).
+// Async generation jobs besides video: Tripo models/rigs, and RunPod motion (UniMate, Blender) and voice lines.
 // Credits are charged when the provider accepts the job and refunded once if it fails.
 // Without Supabase (local dev) jobs live in memory.
 
-export type GenKind = "tripo_model" | "tripo_rig" | "unimate" | "blender";
+export type GenKind = "tripo_model" | "tripo_rig" | "unimate" | "blender" | "voice" | "voice_cast";
 export interface GenJob {
   id: string;
   user_id: string;

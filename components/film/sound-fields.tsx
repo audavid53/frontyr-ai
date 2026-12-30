@@ -4,7 +4,7 @@ import { useState } from "react";
 import { CircleNotch, Play, Sparkle, Trash } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { VoicePicker } from "@/components/studio/timeline/panels";
+import { VoiceDials, VoicePicker } from "@/components/studio/voice-picker";
 import { Pick, Section, Slide, Words } from "@/components/beats/fields";
 import { useEditorApi, useView } from "@/components/beats/state";
 import { clipStart, docEnd, type AnimElement, type AudioClip } from "@/lib/beats/types";
@@ -13,6 +13,7 @@ import { setBody, type Body } from "@/lib/film/film";
 import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
 import { mainPicture } from "@/lib/world";
+import { canSpeak, lineCost } from "@/lib/voice-line";
 import { cn } from "@/lib/utils";
 import { recordAudio, voiceOf } from "./audio";
 import { deep, SOUND_LOOK, wash } from "./look";
@@ -21,13 +22,16 @@ import { listen } from "./sound-track";
 export function SoundFields({ clip: a }: { clip: AudioClip }) {
   const { doc, project, scene, edit, live, commit } = useEditorApi();
   const update = useProjects((s) => s.update);
-  const { audio, prices } = useCredits();
+  const credits = useCredits();
+  const { prices } = credits;
   const [busy, setBusy] = useState(false);
   const change = (fn: (x: AudioClip) => void) => edit((d) => { const x = d.audio?.find((y) => y.id === a.id); if (x) fn(x); });
   const speaker = doc.elements.find((e) => e.id === a.who);
   const character = project.characters.find((c) => c.id === speaker?.refId);
   const voice = a.kind === "voice";
-  const cost = voice ? (prices?.audioVoice ?? 1) : (prices?.audioSfx ?? 2);
+  const spoken = voice ? voiceOf(project, scene.id, a) : undefined;
+  const audio = voice ? canSpeak(credits, spoken) : credits.audio;
+  const cost = voice ? lineCost(prices, spoken) : (prices?.audioSfx ?? 2);
   const near = doc.beats.filter((b) => b.id === a.tie || Math.abs(b.start - clipStart(doc, a)) < 6).slice(0, 30);
   const name = (id: string) => doc.elements.find((e) => e.id === id)?.name ?? "";
   const record = async () => {
@@ -56,13 +60,13 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
           <Button size="sm" onClick={() => void listen(doc, a)}><Play weight="fill" /> Listen</Button>
           {a.kind === "music" ? null : (
             <Button size="sm" variant="primary" disabled={!audio || busy} onClick={record}>
-              {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {busy ? "Recording…" : `${a.url ? "Record again" : "Record"} · ${cost} credit${cost === 1 ? "" : "s"}`}
+              {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {busy ? "Recording…" : `${a.url ? "Record again" : "Record"} ${cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}`}
             </Button>
           )}
         </div>
         <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
           {a.url ? "This is the finished sound." : voice ? "Your browser reads the line for now." : a.builtin || foleyFor(a.text) ? "A sound made by the app stands in for now." : a.kind === "music" ? "" : "Silent until it is recorded. The app has no stand-in for these words."}
-          {!audio && a.kind !== "music" && !a.url ? " Recording needs an ElevenLabs key on the server." : ""}
+          {!audio && a.kind !== "music" && !a.url ? " This voice or effect is not set up on the server yet." : ""}
         </p>
       </Section>
       {voice && character ? (
@@ -73,6 +77,7 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
             // Lines already recorded in the old voice have to be said again.
             for (const s of p.film?.scenes ?? []) for (const x of s.anim.audio ?? []) if (x.kind === "voice" && !x.voice && s.anim.elements.find((e) => e.id === x.who)?.refId === character.id) x.url = undefined;
           })} />
+          <VoiceDials key={character.id} projectId={project.id} c={character} />
         </Section>
       ) : null}
       <Section title="Timing">

@@ -15,6 +15,8 @@ import { PACE_INFO, PACES, type FilmScene, type StoryBeat, type StoryLine } from
 import { unwritten, writeFilm, writeScene, writeWaiting } from "@/lib/film/write";
 import { useProjects } from "@/lib/store";
 import { ModelPicker } from "./models";
+import { CastRow } from "@/components/saved/cast-row";
+import { addCharacter, addPlace } from "@/lib/saved/items";
 import type { Character, Project } from "@/lib/types";
 import { useMe } from "@/lib/use-me";
 import { cn, uid } from "@/lib/utils";
@@ -80,6 +82,12 @@ export function ScriptPage({ project, scene }: { project: Project; scene: FilmSc
           <h2 className="text-[26px] font-extrabold leading-tight tracking-tight text-[#16210c]">What is the film about?</h2>
           <div className="mt-4 rounded-[22px] bg-white p-3">
             <textarea aria-label="Your idea" value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={60_000} rows={7} disabled={!!busy} placeholder={"A courier races over rooftops with one hot soup. A pigeon wants it.\n\nA sentence is enough. You can also paste a whole story or script, of any length."} className="w-full resize-none bg-transparent px-1 text-base leading-relaxed outline-none placeholder:text-muted-foreground" />
+            <CastRow
+              project={project}
+              cast={[...project.characters.map((c) => ({ kind: "character" as const, id: c.id, x: c })), ...project.environments.map((e) => ({ kind: "place" as const, id: e.id, x: e }))]}
+              onRemove={(id) => useProjects.getState().update(project.id, (d) => { d.characters = d.characters.filter((c) => c.id !== id); d.environments = d.environments.filter((e) => e.id !== id); })}
+              onAdd={(items) => useProjects.getState().update(project.id, (d) => { for (const i of items) { if (i.kind === "character") addCharacter(d, i); else if (i.kind === "place") addPlace(d, i); } })}
+            />
             <div className="mb-1 flex justify-end"><ModelPicker /></div>
             <Button variant="dark" size="lg" className="mt-1 w-full" disabled={!!busy} onClick={() => write(idea)}>
               {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Write the script"}

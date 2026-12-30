@@ -27,8 +27,8 @@ export const isLaid = (s: FilmScene) => s.anim.beats.length > 0 || s.anim.elemen
 /** Laid out by the app, and the script has changed since. */
 export const isBehind = (s: FilmScene) => !!s.laid && s.laid !== layoutKey(s);
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "x";
-const free = (id: string, taken: { id: string }[]) => {
+export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "x";
+export const free = (id: string, taken: { id: string }[]) => {
   let out = id;
   for (let i = 2; taken.some((x) => x.id === out); i++) out = `${id}-${i}`;
   return out;

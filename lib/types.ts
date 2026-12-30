@@ -361,7 +361,10 @@ export interface Character {
   images?: WorldImage[];
   ttsVoice?: string;
   /** ElevenLabs voice id (lib/voices.ts) used for this character's lines. */
+  /** A stock voice's id, or one of the user's own ("vo_…"). */
   elevenVoice?: string;
+  /** How an own voice is performed (lib/voice-tune.ts). */
+  voiceTune?: { emotion?: number; pace?: number; variation?: number; language?: string };
   prompt: string; // compiled appearance prompt for image/video models
   imageUrl?: string;
   refUrl?: string;
@@ -369,6 +372,10 @@ export interface Character {
   model?: Model3D;
   /** Animation: weight 0…1, squash and stretch 0…2, looseness 0…2 (lib/beats/types.ts AnimElement). */
   body?: { mass?: number; squash?: number; loose?: number };
+  /** The library item it was saved as, or taken from (lib/saved). */
+  savedAs?: string;
+  /** Which of the skin tones they have when nobody said. Missing = by their place in the cast, which is another one in every film. */
+  tone?: number;
   /** What they look like in 3D, and the picture it was read from (lib/world/look.ts). */
   wear?: Wear;
   matched?: string;
@@ -427,6 +434,8 @@ export interface Environment {
   pieces?: Piece[];
   /** The picture the set was matched to. */
   matched?: string;
+  /** The library item it was saved as, or taken from (lib/saved). */
+  savedAs?: string;
   approved?: boolean;
   visionNotes?: string;
   /** Where the camera stood for the set picture (imageUrl/refUrl), so the 3D set can be matched to it. */

@@ -76,6 +76,8 @@ export interface FilmScene {
   /** What the script said when the scene was laid out (layoutKey). Missing = never laid out by the app. */
   laid?: string;
   boards?: Board[];
+  /** The library item it was saved as, or taken from (lib/saved). */
+  savedAs?: string;
   takes?: Take[];
   /** The take used for each stretch, by its first shot. Missing = the newest finished one. */
   picked?: Record<string, string>;
