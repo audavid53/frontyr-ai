@@ -40,7 +40,7 @@ export function fitLine(b: DirectedBeat, lineId: string, seconds: number) {
 export function BeatAudio({ project, beat }: { project: Project; beat: DirectedBeat }) {
   const update = useProjects((s) => s.update);
   const credits = useCredits();
-  const { audio, prices } = credits;
+  const { effects, prices } = credits;
   const [busy, setBusy] = useState("");
   const locked = beat.status === "approved";
   const lines = beat.lines.filter((l) => !l.audio?.url);
@@ -102,12 +102,12 @@ export function BeatAudio({ project, beat }: { project: Project; beat: DirectedB
           </Button>
         ) : null}
         {fx ? (
-          <Button size="sm" variant="soft" className="h-10 flex-1" disabled={!audio || locked || !!busy} onClick={() => run("sound")}>
-            {busy === "sound" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} Effects, {prices?.audioSfx ?? 2} credit{(prices?.audioSfx ?? 2) === 1 ? "" : "s"}
+          <Button size="sm" variant="soft" className="h-10 flex-1" disabled={!effects || locked || !!busy} onClick={() => run("sound")}>
+            {busy === "sound" ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} Effects, {prices?.audioSfx === 0 ? "free" : `${prices?.audioSfx ?? 2} credit${(prices?.audioSfx ?? 2) === 1 ? "" : "s"}`}
           </Button>
         ) : null}
       </div>
-      {(lines.length && !speakable) || (fx && !audio) ? <p className="text-xs text-muted-foreground">{NO_VOICE}</p> : null}
+      {(lines.length && !speakable) || (fx && !effects) ? <p className="text-xs text-muted-foreground">{NO_VOICE}</p> : null}
     </div>
   );
 }

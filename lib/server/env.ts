@@ -51,6 +51,7 @@ export const env = {
   runpodBlender: e.RUNPOD_BLENDER_ENDPOINT_ID || "",
   runpodVoice: e.RUNPOD_VOICE_ENDPOINT_ID || "",
   runpodVoiceCast: e.RUNPOD_VOICE_CAST_ENDPOINT_ID || "",
+  runpodSfx: e.RUNPOD_SFX_ENDPOINT_ID || "",
 };
 
 export const features = {
@@ -71,6 +72,8 @@ export const features = {
   blender: !!(env.runpodKey && env.runpodBlender && env.supabaseUrl && env.supabaseSecret),
   /** The user's own voices, spoken by Chatterbox on RunPod. */
   voices: !!(env.runpodKey && env.runpodVoice && env.supabaseUrl && env.supabaseSecret),
+  /** Sound effects from Stable Audio 3 on RunPod. Without it, ElevenLabs makes them. */
+  effects: !!(env.runpodKey && env.runpodSfx && env.supabaseUrl && env.supabaseSecret),
   /** Making voices up from a description, with Qwen3-TTS. They are spoken by the voice worker, so it needs both. */
   casting: !!(env.runpodKey && env.runpodVoice && env.runpodVoiceCast && env.supabaseUrl && env.supabaseSecret),
 };

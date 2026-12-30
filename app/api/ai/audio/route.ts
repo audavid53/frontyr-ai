@@ -2,17 +2,20 @@ import { z } from "zod";
 import { PRICES } from "@/lib/server/credits";
 import { aiRoute, HttpError } from "@/lib/server/http";
 import { env, features } from "@/lib/server/env";
+import { publicGen, startGen } from "@/lib/server/gen-jobs";
 import { storeMedia } from "@/lib/server/media";
 import { limit } from "@/lib/server/ratelimit";
+import { runpodRun } from "@/lib/server/workers";
 import { ELEVEN_VOICE_IDS } from "@/lib/voices";
 
 export const maxDuration = 120;
 
 // ElevenLabs, ported from Aesyr Studio (server/audio.ts): a character's line in their chosen voice,
 // or a sound effect from a description. The key stays on the server.
+// With our own effects worker set up, an effect is a short job instead: poll GET /api/gen/:id.
 const Body = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("voice"), text: z.string().trim().min(1).max(1000), delivery: z.string().max(200).default(""), voice: z.enum(ELEVEN_VOICE_IDS) }),
-  z.object({ kind: z.literal("sfx"), text: z.string().trim().min(2).max(400), seconds: z.number().min(0.5).max(22) }),
+  z.object({ kind: z.literal("sfx"), text: z.string().trim().min(2).max(400), seconds: z.number().min(0.5).max(22), loop: z.boolean().default(false) }),
 ]);
 
 /** Louder, looser delivery for shouting; steadier for calm or whispered lines. */
@@ -25,11 +28,17 @@ function voiceSettings(delivery: string) {
 export const POST = aiRoute(
   Body,
   async (b, user) => {
+    if (b.kind === "sfx" && features.effects) {
+      if (user.guest) throw new HttpError(403, "Sign in to make sound effects.");
+      if (!(await limit(user.id, "sfx-hour", 200, 3600)) || !(await limit(user.id, "sfx-day", 600, 86_400))) throw new HttpError(429, "Sound effect limit reached for now. Try again later.");
+      const job = await startGen(user.id, "sfx", 0, () => runpodRun(env.runpodSfx, { text: b.text, seconds: b.seconds, loop: b.loop }, { executionTimeout: 3 * 60_000, ttl: 30 * 60_000 }));
+      return { job: publicGen(job) };
+    }
     if (!features.audio) throw new HttpError(501, "Audio generation needs ELEVENLABS_API_KEY on the server. Use the free voice or upload audio meanwhile.");
     if (!(await limit(user.id, "audio", 60, 3600))) throw new HttpError(429, "Hourly audio limit reached. Try again later.");
     const [path, payload] =
       b.kind === "sfx"
-        ? ["/v1/sound-generation?output_format=mp3_44100_128", { text: b.text, duration_seconds: b.seconds, prompt_influence: 0.5 }]
+        ? ["/v1/sound-generation?output_format=mp3_44100_128", { text: b.loop ? `${b.text}, steady background, seamless loop` : b.text, duration_seconds: b.seconds, prompt_influence: 0.5 }]
         : // Same model as Aesyr Studio. The delivery note shapes the voice settings instead of being read aloud.
           [`/v1/text-to-speech/${b.voice}?output_format=mp3_44100_128`, { text: b.text, model_id: "eleven_multilingual_v2", voice_settings: voiceSettings(b.delivery) }];
     let res: Response;

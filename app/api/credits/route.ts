@@ -15,6 +15,8 @@ export async function GET() {
         videoOptions: features.video ? availableOptions() : [],
         images: imageModels(),
         audio: features.audio,
+        effects: features.effects ? !user.guest : features.audio,
+        ownEffects: features.effects,
         /** The user's own voices, and whether new ones can be made (that needs a transcript of the agreement). */
         voices: features.voices && !user.guest,
         cloning: features.voices && features.ai && !user.guest,
