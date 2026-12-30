@@ -1,10 +1,12 @@
 "use client";
 // Plays the sounds of the open scene along with the clock: recordings when there are any, otherwise the stand-ins the app
-// makes itself, and the browser's own voice for lines. Everything but that voice also goes into a recording of the scene.
+// makes itself, and a draft voice or the browser's own for lines. Everything but the browser's voice also goes into a
+// recording of the scene.
 import { useEffect, useRef } from "react";
 import { clipStart, type AnimDoc, type AudioClip } from "@/lib/beats/types";
 import { foley, isFoley, isLoop, RATE } from "@/lib/film/foley";
 import { foleyFor, STRIDE } from "@/lib/film/sounds";
+import { canDraft, draft, draftKey, resumeDrafts, useDraftVoice } from "@/lib/draft-voice";
 import { usePlayer } from "@/components/beats/state";
 
 let ctx: AudioContext | null = null;
@@ -60,14 +62,29 @@ function standIn(a: AudioContext, clip: AudioClip, stride: number): AudioBuffer 
   return b;
 }
 
+/** Who says a line: the voice it will be recorded in, and the language. */
+export type Speaks = (clip: AudioClip) => { voice: string; language?: string };
+const draftOf = (clip: AudioClip, speaks: Speaks) => (clip.kind === "voice" && !clip.url && canDraft(speaks(clip).language) ? `draft|${draftKey(clip.text, speaks(clip).voice)}` : "");
+/** A draft of the line, when draft voices are on. */
+async function makeDraft(clip: AudioClip, speaks: Speaks): Promise<void> {
+  const key = draftOf(clip, speaks);
+  const a = audio();
+  if (!a || !key || buffers.get(key) || useDraftVoice.getState().state !== "ready") return;
+  const m = await draft(clip.text, speaks(clip).voice);
+  if (!m?.samples.length || buffers.get(key)) return;
+  const b = a.createBuffer(1, m.samples.length, m.rate);
+  b.copyToChannel(m.samples, 0);
+  buffers.set(key, b);
+}
+
 const strideOf = (doc: AnimDoc, clip: AudioClip) => STRIDE[doc.beats.find((b) => b.id === clip.tie)?.move ?? ""] ?? 0;
 type Playing = { stop: () => void };
 
-function begin(doc: AnimDoc, clip: AudioClip, into: number): Playing | null {
+function begin(doc: AnimDoc, clip: AudioClip, into: number, speaks: Speaks): Playing | null {
   const a = audio();
   if (!a || !master) return null;
   const got = clip.url ? buffers.get(clip.url) : undefined;
-  const buffer = got && got !== "loading" ? got : clip.url && got === undefined ? (void load(clip.url), null) : standIn(a, clip, strideOf(doc, clip));
+  const buffer = got && got !== "loading" ? got : clip.url && got === undefined ? (void load(clip.url), null) : ((useDraftVoice.getState().state === "ready" ? (buffers.get(draftOf(clip, speaks)) as AudioBuffer | undefined) : undefined) ?? standIn(a, clip, strideOf(doc, clip)));
   if (!buffer) return clip.kind === "voice" && !clip.url ? say(doc, clip, into) : null;
   const loops = clip.kind === "ambience" || (clip.kind === "music" && buffer.duration < clip.dur);
   if (!loops && into >= buffer.duration) return null;
@@ -101,17 +118,28 @@ function say(doc: AnimDoc, clip: AudioClip, into: number): Playing | null {
 
 /** One sound by itself, to hear what it is. */
 let sample: Playing | null = null;
-export async function listen(doc: AnimDoc, clip: AudioClip): Promise<void> {
+export async function listen(doc: AnimDoc, clip: AudioClip, speaks: Speaks): Promise<void> {
   sample?.stop();
   await audio()?.resume().catch(() => {});
   if (clip.url) await load(clip.url);
-  sample = begin(doc, clip, 0);
+  else await makeDraft(clip, speaks);
+  sample = begin(doc, clip, 0, speaks);
   const mine = sample;
   if (clip.kind === "ambience" || clip.kind === "music") setTimeout(() => mine === sample && sample?.stop(), 5000);
 }
 
-export function SoundTrack({ doc }: { doc: AnimDoc }) {
+export function SoundTrack({ doc, speaks }: { doc: AnimDoc; speaks: Speaks }) {
   const now = useRef(doc);
+  const who = useRef(speaks);
+  const drafts = useDraftVoice((s) => s.state) === "ready";
+  useEffect(() => resumeDrafts(), []);
+  useEffect(() => {
+    who.current = speaks;
+    // Made ahead of time, so the scene plays without waiting. The pause keeps a line that is being dragged from asking each time.
+    if (!drafts) return;
+    const id = setTimeout(() => { for (const a of doc.audio ?? []) void makeDraft(a, speaks); }, 400);
+    return () => clearTimeout(id);
+  }, [doc, speaks, drafts]);
   const on = useRef(new Map<string, Playing>());
   useEffect(() => {
     now.current = doc;
@@ -141,7 +169,7 @@ export function SoundTrack({ doc }: { doc: AnimDoc }) {
         const t0 = clipStart(doc, a);
         const inside = s.t >= t0 && s.t < t0 + a.dur;
         if (inside && !playing.has(a.id)) {
-          const p = begin(doc, a, Math.max(0, s.t - t0));
+          const p = begin(doc, a, Math.max(0, s.t - t0), who.current);
           playing.set(a.id, p ?? { stop: () => {} });
         } else if (!inside && playing.has(a.id) && (a.kind === "ambience" || a.kind === "music" || s.t < from)) (playing.get(a.id)!.stop(), playing.delete(a.id));
         else if (!inside) playing.delete(a.id);

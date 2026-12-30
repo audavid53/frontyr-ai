@@ -21,6 +21,8 @@
 /build
 # built by `npm run scene`
 /public/scene/worker.js
+# built by `npm run voice`
+/public/voice/
 
 # misc
 .DS_Store

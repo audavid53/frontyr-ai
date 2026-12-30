@@ -29,7 +29,7 @@ import { useMe } from "@/lib/use-me";
 import { cn } from "@/lib/utils";
 import { placeWithSet } from "@/lib/world/look";
 import { canSpeak, lineCost } from "@/lib/voice-line";
-import { missingAudio, recordAudio, tooMany, voiceOf } from "./audio";
+import { missingAudio, recordAudio, speaksIn, tooMany, voiceOf } from "./audio";
 import { ExportPanel, Takes } from "./export-panel";
 import { SoundTrack } from "./sound-track";
 import { BoardOverlay, Storyboard } from "./storyboard";
@@ -113,11 +113,12 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
     return () => window.removeEventListener("keydown", onKey);
   }, [edit, doc]);
 
+  const speaks = useMemo(() => speaksIn(project, scene.id), [project, scene.id]);
   const exporting = step === "export";
   const boards = still && board;
   return (
     <EditorContext.Provider value={api}>
-      <SoundTrack doc={doc} />
+      <SoundTrack doc={doc} speaks={speaks} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className={cn("flex min-h-0 flex-1", exporting && "max-lg:flex-col")}>
           {panel === "add" && !exporting ? (

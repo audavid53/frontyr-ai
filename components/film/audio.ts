@@ -23,6 +23,9 @@ export function voiceOf(p: Project, sceneId: string, a: AudioClip): string {
   return p.characters[i]?.elevenVoice ?? ELEVEN_VOICES[Math.max(0, i) % ELEVEN_VOICES.length]?.id ?? DEFAULT_VOICE;
 }
 
+/** For the drafts: the voice of a line and the language it is spoken in. */
+export const speaksIn = (p: Project, sceneId: string) => (a: AudioClip) => ({ voice: voiceOf(p, sceneId, a), language: speaker(p, sceneId, a)?.voiceTune?.language });
+
 export const missingAudio = (list: AudioClip[] | undefined) => (list ?? []).filter((a) => !a.url && a.kind !== "music" && a.text.trim());
 
 export async function recordAudio(projectId: string, sceneId: string, ids: string[], on: { step: (n: number) => void; stopped: () => boolean }): Promise<number> {

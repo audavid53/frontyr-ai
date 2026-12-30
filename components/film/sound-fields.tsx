@@ -1,7 +1,7 @@
 "use client";
 // The right-hand side for a sound, for the place, and for the body of a character.
 import { useState } from "react";
-import { CircleNotch, Play, Sparkle, Trash } from "@phosphor-icons/react";
+import { CircleNotch, Play, Sparkle, SpeakerHigh, Trash } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { VoiceDials, VoicePicker } from "@/components/studio/voice-picker";
@@ -10,12 +10,13 @@ import { useEditorApi, useView } from "@/components/beats/state";
 import { clipStart, docEnd, type AnimElement, type AudioClip } from "@/lib/beats/types";
 import { foleyFor, groundOf, placeSound, soundClip, soundsOf } from "@/lib/film/sounds";
 import { setBody, type Body } from "@/lib/film/film";
+import { canDraft, startDrafts, stopDrafts, useDraftVoice } from "@/lib/draft-voice";
 import { useProjects } from "@/lib/store";
 import { useCredits } from "@/lib/use-credits";
 import { mainPicture } from "@/lib/world";
 import { canSpeak, lineCost } from "@/lib/voice-line";
 import { cn } from "@/lib/utils";
-import { recordAudio, voiceOf } from "./audio";
+import { recordAudio, speaksIn, voiceOf } from "./audio";
 import { deep, SOUND_LOOK, wash } from "./look";
 import { listen } from "./sound-track";
 
@@ -34,6 +35,8 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
   const cost = voice ? lineCost(prices, spoken) : (prices?.audioSfx ?? 2);
   const near = doc.beats.filter((b) => b.id === a.tie || Math.abs(b.start - clipStart(doc, a)) < 6).slice(0, 30);
   const name = (id: string) => doc.elements.find((e) => e.id === id)?.name ?? "";
+  const english = voice && canDraft(speaksIn(project, scene.id)(a).language);
+  const drafted = useDraftVoice((s) => s.state) === "ready" && english;
   const record = async () => {
     setBusy(true);
     try {
@@ -57,7 +60,7 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
         )}
         {voice ? <input aria-label="How it is said" placeholder="How it is said: whispering, out of breath" defaultValue={a.delivery ?? ""} maxLength={120} onBlur={(e) => e.target.value !== (a.delivery ?? "") && change((x) => { x.delivery = e.target.value; x.url = undefined; })} className="mt-2 h-9 w-full rounded-xl border border-border px-3 text-[13px] italic outline-none focus:border-brand-400" /> : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => void listen(doc, a)}><Play weight="fill" /> Listen</Button>
+          <Button size="sm" onClick={() => void listen(doc, a, speaksIn(project, scene.id))}><Play weight="fill" /> Listen</Button>
           {a.kind === "music" ? null : (
             <Button size="sm" variant="primary" disabled={!audio || busy} onClick={record}>
               {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <Sparkle weight="fill" />} {busy ? "Recording…" : `${a.url ? "Record again" : "Record"} ${cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}`}
@@ -65,9 +68,10 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
           )}
         </div>
         <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
-          {a.url ? "This is the finished sound." : voice ? "Your browser reads the line for now." : a.builtin || foleyFor(a.text) ? "A sound made by the app stands in for now." : a.kind === "music" ? "" : "Silent until it is recorded. The app has no stand-in for these words."}
+          {a.url ? "This is the finished sound." : voice ? (drafted ? "A draft voice made on your device reads the line for now." : "Your browser reads the line for now.") : a.builtin || foleyFor(a.text) ? "A sound made by the app stands in for now." : a.kind === "music" ? "" : "Silent until it is recorded. The app has no stand-in for these words."}
           {!audio && a.kind !== "music" && !a.url ? " This voice or effect is not set up on the server yet." : ""}
         </p>
+        {english && !a.url ? <DraftVoices /> : null}
       </Section>
       {voice && character ? (
         <Section title={`${character.name}'s voice`}>
@@ -95,6 +99,25 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
         </Button>
       </Section>
     </>
+  );
+}
+
+/** Turning the free draft voices on and off, for every line at once. */
+function DraftVoices() {
+  const { state, progress } = useDraftVoice();
+  if (state === "loading")
+    return (
+      <p role="status" className="mt-2 flex items-center gap-2 text-[12px] font-semibold">
+        <CircleNotch weight="bold" className="size-4 animate-spin" /> {progress < 1 ? `Downloading draft voices, ${Math.round(progress * 100)}%` : "Getting draft voices ready"}
+        <button onClick={stopDrafts} className="ml-auto text-muted-foreground underline">Stop</button>
+      </p>
+    );
+  if (state === "ready") return <button onClick={stopDrafts} className="mt-2 text-[12px] font-semibold text-muted-foreground underline">Go back to the browser&apos;s voice</button>;
+  return (
+    <div className="mt-2">
+      <Button size="sm" onClick={startDrafts}><SpeakerHigh weight="fill" /> Use better draft voices</Button>
+      <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">{state === "failed" ? "The draft voices could not be loaded. Check your connection and try again." : "Free, for all lines in English. Downloads about 100 MB once."}</p>
+    </div>
   );
 }
 

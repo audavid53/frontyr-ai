@@ -34,6 +34,10 @@ const csp = [
 // navigating anywhere else.
 const sceneCsp = ["default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval' blob:", "worker-src blob:", "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'", "sandbox allow-scripts"].join("; ");
 
+// The draft voice (public/voice/worker.js) is a worker with a policy of its own: it alone may run WebAssembly and fetch from
+// Hugging Face, which holds the voice model. The app itself still talks only to itself.
+const voiceCsp = ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self' https://huggingface.co https://*.hf.co", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"].join("; ");
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   turbopack: {
@@ -55,7 +59,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/((?!scene/frame\\.html).*)",
+        source: "/voice/:file*",
+        headers: [
+          { key: "Content-Security-Policy", value: voiceCsp },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+        ],
+      },
+      {
+        source: "/((?!scene/frame\\.html|voice/).*)",
         headers: [
           { key: "Content-Security-Policy", value: csp },
           { key: "X-Content-Type-Options", value: "nosniff" },
