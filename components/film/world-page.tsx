@@ -2,7 +2,7 @@
 // The world, first in 2D: everyone and every place as a picture. A character also has a body here: how heavy it is and how
 // far it gives, which is what the animation is made with.
 import { useState } from "react";
-import { CircleNotch, Cube, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
+import { Books, CircleNotch, Cube, MapPin, Palette, PencilSimple, Plus, Sparkle, UserPlus } from "@phosphor-icons/react";
 import { CharacterCard, PlaceCard, StyleCardView, writeWorld } from "@/components/studio/phases/world-cards";
 import { VoiceDials, VoicePicker } from "@/components/studio/voice-picker";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,9 @@ import { mainPicture, SHEET, setView, sheetPicture } from "@/lib/world";
 import { Figure } from "./pictures";
 import { wash } from "./look";
 import { BodyDials, PlacePicture } from "./sound-fields";
+import { SaveToLibrary } from "@/components/saved/save-button";
+import { SavedPicker } from "@/components/saved/picker";
+import { addCharacter as bringCharacter, addPlace as bringPlace, type SavedKind } from "@/lib/saved/items";
 
 const feel = (v: number | undefined, normal: number, words: [string, string, string]) => ((v ?? normal) < normal * 0.7 ? words[0] : (v ?? normal) > normal * 1.35 ? words[2] : words[1]);
 
@@ -25,6 +28,7 @@ export function WorldPage({ project }: { project: Project }) {
   useCredits();
   const [open, setOpen] = useState<{ kind: "character" | "place" | "style"; id: string } | null>(null);
   const [busy, setBusy] = useState("");
+  const [picking, setPicking] = useState<SavedKind | null>(null);
   const people = project.characters.filter((c) => !sheetPicture(c) && !mainPicture(c));
   const places = project.environments.filter((e) => !mainPicture(e));
   const cost = (people.length + places.length) * drawCost();
@@ -81,6 +85,7 @@ export function WorldPage({ project }: { project: Project }) {
   const c = open?.kind === "character" ? project.characters.find((x) => x.id === open.id) : undefined;
   const e = open?.kind === "place" ? project.environments.find((x) => x.id === open.id) : undefined;
   const add = "grid min-h-32 place-items-center rounded-[26px] bg-brand-100/70 text-[13px] font-extrabold text-brand-900 hover:bg-brand-100";
+  const shelf = "flex min-h-14 items-center justify-center gap-2 rounded-[26px] bg-white px-3 text-[13px] font-extrabold shadow-sm hover:shadow-card";
   const stylePic = project.style.imageUrl ?? project.style.refUrl;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-16 pt-4">
@@ -128,7 +133,10 @@ export function WorldPage({ project }: { project: Project }) {
               </button>
             );
           })}
-          <button onClick={addCharacter} className={add}><span className="grid justify-items-center gap-1.5"><UserPlus weight="fill" className="size-6" /> Add a character</span></button>
+          <div className="grid gap-3">
+            <button onClick={addCharacter} className={add}><span className="grid justify-items-center gap-1.5"><UserPlus weight="fill" className="size-6" /> Add a character</span></button>
+            <button onClick={() => setPicking("character")} className={shelf}><Books weight="fill" className="size-5" /> From your library</button>
+          </div>
         </div>
         <h2 className="mb-4 mt-9 text-2xl font-extrabold tracking-tight">Places</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -144,7 +152,10 @@ export function WorldPage({ project }: { project: Project }) {
               </span>
             </button>
           ))}
-          <button onClick={addPlace} className={add}><span className="grid justify-items-center gap-1.5"><Plus weight="bold" className="size-6" /> Add a place</span></button>
+          <div className="grid gap-3">
+            <button onClick={addPlace} className={add}><span className="grid justify-items-center gap-1.5"><Plus weight="bold" className="size-6" /> Add a place</span></button>
+            <button onClick={() => setPicking("place")} className={shelf}><Books weight="fill" className="size-5" /> From your library</button>
+          </div>
         </div>
       </div>
       <Sheet open={!!(c || e || open?.kind === "style")} onClose={() => setOpen(null)} title={c?.name ?? e?.name ?? "Drawing style"} className="max-w-[560px]">
@@ -173,8 +184,9 @@ export function WorldPage({ project }: { project: Project }) {
             <PlaceCard project={project} e={e} />
           </>
         ) : open?.kind === "style" ? <StyleCardView project={project} s={project.style} /> : null}
+        {c ? <SaveToLibrary key={c.id} project={project} kind="character" x={c} /> : e ? <SaveToLibrary key={e.id} project={project} kind="place" x={e} /> : null}
         {c || e ? (
-          <Button variant="ghost" className="mt-3 w-full text-red-600" onClick={() => {
+          <Button variant="ghost" className="mt-1 w-full text-red-600" onClick={() => {
             setOpen(null);
             update(project.id, (d) => {
               if (c) d.characters = d.characters.filter((x) => x.id !== c.id);
@@ -187,6 +199,21 @@ export function WorldPage({ project }: { project: Project }) {
           }}>Remove from the film</Button>
         ) : null}
       </Sheet>
+      <SavedPicker
+        open={!!picking}
+        kinds={[picking ?? "character"]}
+        project={project}
+        action="Add to the film"
+        onClose={() => setPicking(null)}
+        onDone={(items) => {
+          update(project.id, (d) => {
+            for (const i of items) {
+              if (i.kind === "character") bringCharacter(d, i);
+              else if (i.kind === "place") bringPlace(d, i);
+            }
+          });
+        }}
+      />
     </div>
   );
 }

@@ -60,7 +60,7 @@ export function wearOf(c: Character | undefined, n = 0): Wear | undefined {
   if (!c) return undefined;
   if (c.wear) return c.wear;
   if (c.blockout?.kind === "robot") return undefined;
-  if (!worn.has(c)) worn.set(c, wearFromWords([c.appearance || c.description, c.clothes ?? "", c.appearance || c.description ? "" : c.prompt].join(". "), SKINS[n % SKINS.length]) ?? null);
+  if (!worn.has(c)) worn.set(c, wearFromWords([c.appearance || c.description, c.clothes ?? "", c.appearance || c.description ? "" : c.prompt].join(". "), SKINS[(c.tone ?? n) % SKINS.length]) ?? null);
   return worn.get(c) ?? undefined;
 }
 const built = new WeakMap<Environment, Environment>();

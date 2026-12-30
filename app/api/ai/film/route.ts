@@ -9,7 +9,7 @@ export const maxDuration = 300;
 
 const text = (n: number) => z.string().trim().max(n);
 const Body = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("outline"), idea: text(60_000).min(3, "Tell us a little more about the idea."), aspect: text(16), before: text(20_000).default("") }),
+  z.object({ mode: z.literal("outline"), idea: text(60_000).min(3, "Tell us a little more about the idea."), aspect: text(16), before: text(20_000).default(""), cast: text(20_000).default("") }),
   z.object({ mode: z.literal("scene"), film: text(20_000), scene: text(8000).min(2), before: text(4000).default(""), after: text(2000).default(""), now: text(12_000).default(""), notes: text(2000).default("") }),
 ]);
 
@@ -19,7 +19,7 @@ export const POST = aiRoute(
   async (b) => {
     if (!features.ai) return { offline: true, data: null };
     if (b.mode === "outline") {
-      const o = await structured({ schema: OutlineAI, name: "film_outline", instructions: OUTLINE_INSTRUCTIONS, input: `Picture shape: ${b.aspect}\n\n${b.before ? `The film so far. Go on after its last scene and do not repeat it:\n${b.before}\n\n` : ""}What the person wrote:\n${b.idea}`, timeoutMs: 270_000, retries: 0 });
+      const o = await structured({ schema: OutlineAI, name: "film_outline", instructions: OUTLINE_INSTRUCTIONS, input: `Picture shape: ${b.aspect}\n\n${b.before ? `The film so far. Go on after its last scene and do not repeat it:\n${b.before}\n\n` : ""}${b.cast ? `Already chosen by the person. Use these characters and places under exactly these names, as they are described, and give every one of these characters a part. Do not invent others in their place; add one only when the story needs it:\n${b.cast}\n\n` : ""}What the person wrote:\n${b.idea}`, timeoutMs: 270_000, retries: 0 });
       return { offline: false, data: outlineStory(o) };
     }
     const s = await structured({

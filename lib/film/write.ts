@@ -12,6 +12,9 @@ type Outline = { offline: boolean; data: (ReadStory & { more: boolean; logline: 
 type Beats = { offline: boolean; data: { beats: ReadScene["beats"] } | null };
 const now = (id: string) => useProjects.getState().projects[id];
 
+/** Who and what was brought along before a word of the script was written. */
+export const castWords = (p: Project) =>
+  [p.characters.length && `Characters:\n${p.characters.map((c) => `- ${c.name}: ${[c.appearance || c.description, c.personality, c.moves && `Moves: ${c.moves}`].filter(Boolean).join(" ") || "no description yet"}`).join("\n")}`, p.environments.length && `Places:\n${p.environments.map((e) => `- ${e.name}: ${e.description || "no description yet"}`).join("\n")}`].filter(Boolean).join("\n\n").slice(0, 19_000);
 export const filmWords = (p: Project) =>
   [`Title: ${p.title}`, p.story.logline, p.story.tone && `Tone: ${p.story.tone}`, `Characters:\n${p.characters.map((c) => `- ${c.name}: ${c.appearance || c.description}`).join("\n")}`, `Places:\n${p.environments.map((e) => `- ${e.name}: ${e.description}`).join("\n")}`, `Scenes:\n${(p.film?.scenes ?? []).map((s, i) => `${i + 1}. ${s.name}: ${s.summary}`).join("\n")}`].filter(Boolean).join("\n\n").slice(0, 19_000);
 const beatLine = (p: Project, b: FilmScene["beats"][number]) => [b.action, ...b.lines.map((l) => `${p.characters.find((c) => c.id === l.who)?.name ?? "Someone"}${l.delivery ? ` (${l.delivery})` : ""}: “${l.text}”`), b.sound && `[sound: ${b.sound}]`, b.shot && `[shot: ${b.shot}]`].filter(Boolean).join(" ");
@@ -76,12 +79,15 @@ export async function writeFilm(id: string, idea: string, on: Progress, more = f
   if (now(id).film?.scenes.some((s) => s.beats.length)) await saveVersion(id, more ? "Before adding scenes" : "Before writing the script");
   for (let part = 0; part < 12 && !on.stopped(); part++) {
     const p = now(id);
-    const r = await api<Outline>("/api/ai/film", { mode: "outline", idea: idea.slice(0, 60_000), aspect: p.aspect, before: more || part ? filmWords(p) : "" });
-    const story = r.data ?? readStory(idea);
+    const r = await api<Outline>("/api/ai/film", { mode: "outline", idea: idea.slice(0, 60_000), aspect: p.aspect, before: more || part ? filmWords(p) : "", cast: more || part ? "" : castWords(p) });
+    const story = r.data ?? readStory(idea, p.characters.map((c) => c.name));
     offline = !r.data;
     useProjects.getState().update(id, (d) => {
       if (!more) d.idea = idea;
+      const home = d.environments[0]?.id;
       made.push(...applyStory(d, story, more || part > 0));
+      // Words that name no place happen in the one that was brought along.
+      if (offline && !more && home) for (const s of d.film!.scenes) s.place ??= home;
       if (r.data && !d.story.logline) Object.assign(d.story, { logline: r.data.logline, tone: r.data.tone });
     });
     if (offline || !r.data!.more || !r.data!.scenes.length) break;
