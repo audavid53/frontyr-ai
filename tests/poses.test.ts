@@ -143,7 +143,9 @@ describe("a plain “sits”", () => {
   it("comes out of plain words", () => {
     const d = docOf({ elements: [person({ pos: [0, 0, 0.45] }), ...chair()] });
     const [b] = actOut(d, readBeats("Mia sits down, tired", d, "a", 0));
-    expect(b.poses!.length).toBeGreaterThan(3);
+    // Directed as a first pose, a wind-up and a last pose. The physics has the rest.
+    expect([!!b.rig, b.poses]).toEqual([true, undefined]);
+    expect(b.rig!.end.hips[1]).toBeLessThan(0.42);
     expect(b.reading).toContain("worn out");
   });
 });
@@ -151,8 +153,8 @@ describe("a plain “sits”", () => {
 describe("the eight sits", () => {
   const d = sitsDoc();
   const c = compile(d);
-  it("run as one project: sixteen beats, one shot each, nobody going through anything", () => {
-    expect([d.beats.length, d.shots.length]).toEqual([16, 8]);
+  it("run as one project on the physics: one shot each, nobody going through anything", () => {
+    expect([d.beats.filter((b) => !b.rig && b.poses).length, d.shots.length]).toEqual([0, 8]);
     for (const b of d.beats) expect(critique(c, b, 16 / 9).filter((n) => !/same frame/.test(n.text)).map((n) => `${b.id} ${n.text}`)).toEqual([]);
   });
 });

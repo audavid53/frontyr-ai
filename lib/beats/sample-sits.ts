@@ -1,6 +1,7 @@
 // Sample: eight people are asked for the same thing, "sits". What they do comes from who they are (their manner, in
 // acting.ts), and a second beat follows on from it. It is the test of the acting skill: principles taken from studying
 // an animation test of eight sits, on our own characters. Nobody's motion or design is copied.
+import { allPhysical } from "./physical";
 import type { Project, Vec3 } from "@/lib/types";
 import { actAt, actSit, mannerOf, type Step } from "./acting";
 import { compose } from "./compose";
@@ -10,7 +11,7 @@ import { palmProject } from "./sample-palm";
 import type { AnimDoc, AnimElement, Beat, CameraMove, Composition, Size, Spacing } from "./types";
 
 export const SITS_SAMPLE_ID = "sample-eight-sits";
-export const SITS_SAMPLE_VERSION = 1;
+export const SITS_SAMPLE_VERSION = 2;
 
 /** Metres between one set and the next: far enough to be lost in the haze. */
 const APART = 30;
@@ -194,7 +195,11 @@ export function sitsDoc(aspect = 16 / 9): AnimDoc {
     shot.camera = { ...shot.camera, pos: pos.map((v, j) => target[j] + (v - target[j]) * 0.86) as Vec3, target };
     t = end;
   });
-  return doc;
+  // The acting gives the poses; the physics plays them.
+  const out = allPhysical(doc);
+  // The teen's foot comes down on the table, not into it.
+  for (const b of out.beats) if (b.id === "teen-next-2") for (const p of [b.rig!.windup, b.rig!.action, b.rig!.end]) if (p) p.footR = [p.footR[0], p.footR[1] + 0.035, p.footR[2]];
+  return out;
 }
 
 export function sitsProject(): Project {

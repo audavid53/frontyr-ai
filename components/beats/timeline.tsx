@@ -17,7 +17,8 @@ import { compose } from "@/lib/beats/compose";
 import { clipStart, docEnd, type AnimElement, type AudioClip, type Beat } from "@/lib/beats/types";
 import { cn, clamp, formatTime, uid } from "@/lib/utils";
 import { Popover } from "./fields";
-import { FILTERS, useEditorApi, usePlayer, useView } from "./state";
+import { addByHand } from "./rig-stage";
+import { FILTERS, letGo, mayEdit, useEditorApi, usePlayer, useView } from "./state";
 
 const HEAD = 136;
 const LANE = 36;
@@ -133,7 +134,7 @@ function AddMenu() {
     { label: "Sound effect", look: SOUND_LOOK.effect, run: () => sound({}) },
     { label: "Background sound", look: SOUND_LOOK.ambience, run: () => sound({ kind: "ambience", at: 0, dur: Math.max(4, docEnd(doc)), auto: true, volume: 0.35, ...placeSound(project.environments.find((e) => e.id === doc.envId)?.name ?? "") }) },
     { label: "Music file", look: SOUND_LOOK.music, run: () => music.current?.click() },
-    { label: "Place", look: FILTER_LOOK.place, run: () => set({ sel: { kind: "place", id: "place" }, panel: null }) },
+    { label: "Place", look: FILTER_LOOK.place, run: () => set({ sel: { kind: "place", id: "place" }, panel: null, tune: true }) },
   ];
   return (
     <>
@@ -166,8 +167,11 @@ function pack(beats: Pick<Beat, "id" | "start" | "dur">[]): { lanes: Map<string,
 const TICKS = [1 / 24, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300, 600];
 
 export function Timeline() {
-  const { doc, project, live, commit, compiled } = useEditorApi();
-  const { zoom, sel, set, mode, pose, filter } = useView();
+  const api = useEditorApi();
+  const { doc, project, live, commit, compiled } = api;
+  const { zoom, sel, set, mode, pose, filter, editing } = useView();
+  // Where a press began: a press on nothing lets go of what is selected, and the end of a drag never does.
+  const empty = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const [win, setWin] = useState({ left: 0, width: 1000 });
@@ -246,6 +250,8 @@ export function Timeline() {
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
   };
+  /** A drag that changes something. While looking, a press still selects, and nothing moves. */
+  const alter: typeof track = (e, move, done) => (editing ? track(e, move, done) : track(e, () => void mayEdit(), () => done?.(false)));
   const scrub = (e: React.PointerEvent) => {
     usePlayer.getState().play(false);
     set({ tab: null });
@@ -269,7 +275,7 @@ export function Timeline() {
     const grab = timeAt(e.clientX) - b.start;
     const p = phases(b);
     set({ sel: { kind: "beat", id: b.id }, ball: null });
-    track(
+    alter(
       e,
       (t) =>
         live((d) => {
@@ -289,7 +295,11 @@ export function Timeline() {
             x.poses?.forEach((q, i) => (q.hold = b.poses![i].hold * k));
           }
         }),
-      (moved) => moved && commit(),
+      (moved) => {
+        if (moved) return commit();
+        const now = usePlayer.getState().t;
+        if (now < b.start || now > b.start + b.dur) usePlayer.getState().seek(b.start);
+      },
     );
   };
   /** A key pose slides between its neighbours; the drawing stays the same. */
@@ -299,7 +309,7 @@ export function Timeline() {
     usePlayer.getState().seek(b.start + poseTimes(b)[i].t);
     set({ pose: k.id });
     const [low, high] = [(b.poses![i - 1]?.t ?? 0) + 0.04 / b.dur, (b.poses![i + 1]?.t ?? 1 + 0.04 / b.dur) - 0.04 / b.dur];
-    track(
+    alter(
       e,
       (t) => {
         const u = clamp((snapFrame(t) - b.start) / b.dur, low, Math.max(low, high));
@@ -316,7 +326,7 @@ export function Timeline() {
     const s = doc.shots.find((x) => x.id === id)!;
     const grab = timeAt(e.clientX) - s.start;
     set({ sel: { kind: "shot", id }, ball: null });
-    track(
+    alter(
       e,
       (t) =>
         live((d) => {
@@ -336,7 +346,7 @@ export function Timeline() {
     const t0 = clipStart(doc, a);
     const grab = timeAt(e.clientX) - t0;
     set({ sel: { kind: "audio", id: a.id }, ball: null });
-    track(
+    alter(
       e,
       (t) =>
         live((d) => {
@@ -365,10 +375,13 @@ export function Timeline() {
   const headCell = "sticky left-0 z-20 flex shrink-0 items-center gap-2 border-r border-border/70 px-2.5 text-left text-[12.5px] font-bold";
   const clip = "absolute touch-none overflow-hidden rounded-[13px] border-l-[5px] outline-none";
   return (
-    <div ref={scroller} className="relative min-h-0 flex-1 select-none overflow-auto rounded-t-[22px] bg-[#fbfdf8] ring-1 ring-border" data-timeline>
-      <div style={{ width: width + HEAD }} className="relative min-h-full">
+    <div ref={scroller} className="relative min-h-0 flex-1 select-none overflow-auto rounded-t-[22px] bg-[#fbfdf8] ring-1 ring-border" data-timeline
+      onPointerDownCapture={(e) => (empty.current = !(e.target as Element).closest("button, [role=button], [data-ruler]"))}
+      onClick={(e) => empty.current && !(e.target as Element).closest("button, [role=button], [data-ruler]") && letGo()}
+    >
+      <div style={{ width: width + HEAD }} className="relative min-h-full pb-20">
         {/* Ruler */}
-        <div className="sticky top-0 z-30 flex h-7 bg-white/95">
+        <div data-ruler className="sticky top-0 z-30 flex h-7 bg-white/95">
           <div className="sticky left-0 z-10 shrink-0 border-r border-border/70 bg-white" style={{ width: HEAD }} />
           <div className="relative flex-1 cursor-ew-resize touch-none" onPointerDown={scrub}>
             {ticks.map((t) => (
@@ -392,9 +405,9 @@ export function Timeline() {
                 const c = FILTER_LOOK.camera.color;
                 const on = sel?.id === s.id;
                 return (
-                  <div key={s.id} role="button" tabIndex={0} aria-label={s.name} title={s.why || s.name} onPointerDown={dragShot(s.id, "move")} onKeyDown={(e) => e.key === "Enter" && set({ sel: { kind: "shot", id: s.id } })} className={cn(clip, "inset-y-[5px] cursor-grab px-2.5", on && "z-10 ring-2")} style={{ left: s.start * zoom, width: Math.max(8, s.dur * zoom - 3), background: wash(c, 24), borderColor: c, color: deep(c, 38), ["--tw-ring-color" as string]: c }}>
+                  <div key={s.id} role="button" tabIndex={0} aria-label={s.name} title={s.why || s.name} onPointerDown={dragShot(s.id, "move")} onKeyDown={(e) => e.key === "Enter" && set({ sel: { kind: "shot", id: s.id } })} className={cn(clip, "inset-y-[5px] px-2.5", editing ? "cursor-grab" : "cursor-pointer", on && "z-10 ring-2")} style={{ left: s.start * zoom, width: Math.max(8, s.dur * zoom - 3), background: wash(c, 24), borderColor: c, color: deep(c, 38), ["--tw-ring-color" as string]: c }}>
                     <span className="block truncate text-xs font-bold leading-[34px]">{s.name}</span>
-                    <span className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize" onPointerDown={dragShot(s.id, "end")} />
+                    {editing ? <span className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize" onPointerDown={dragShot(s.id, "end")} /> : null}
                   </div>
                 );
               })}
@@ -418,9 +431,10 @@ export function Timeline() {
               <div
                 className="relative flex-1"
                 onDoubleClick={(e) => {
-                  usePlayer.getState().seek(snapFrame(timeAt(e.clientX)));
-                  set({ sel: { kind: "element", id: el.id }, mode: "action" });
-                  document.querySelector<HTMLTextAreaElement>("textarea[aria-label='What happens?']")?.focus();
+                  if (e.target !== e.currentTarget || el.kind !== "character" || mode === "layout") return;
+                  const t = snapFrame(timeAt(e.clientX));
+                  usePlayer.getState().seek(t);
+                  addByHand(api, el.id, t);
                 }}
               >
                 {mode === "layout"
@@ -456,7 +470,7 @@ export function Timeline() {
                           onPointerDown={dragBeat(b, "move")}
                           onKeyDown={(e) => e.key === "Enter" && set({ sel: { kind: "beat", id: b.id }, ball: null })}
                           title={still ? `${b.label}. A held drawing, no motion yet.` : b.label}
-                          className={cn(clip, "cursor-grab", chosen && "z-10 ring-2")}
+                          className={cn(clip, editing ? "cursor-grab" : "cursor-pointer", chosen && "z-10 ring-2")}
                           style={{ left: b.start * zoom, width: w, top: 5 + lanes.get(b.id)! * LANE, height: LANE - 4, background: wash(color, still ? 20 : 32), borderColor: color, color: deep(color), ["--tw-ring-color" as string]: color }}
                         >
                           {/* Wind-up and settle are a shade deeper; the action between them is clear. */}
@@ -467,7 +481,7 @@ export function Timeline() {
                             </>
                           )}
                           <span className="absolute inset-0 truncate px-2 text-xs font-bold leading-8">{b.label}</span>
-                          {chosen ? (
+                          {chosen && editing ? (
                             <>
                               <Grip at={0} label="Start" color={color} onDown={dragBeat(b, "start")} />
                               <Grip at={w - 13} label="End" color={color} onDown={dragBeat(b, "end")} />
@@ -490,6 +504,19 @@ export function Timeline() {
                         </div>
                       );
                     })}
+                {on && el.kind === "character" && mode !== "layout" ? (
+                  <button
+                    onClick={() => {
+                      const t = mine.length ? Math.max(...mine.map((b) => b.start + b.dur)) : snapFrame(usePlayer.getState().t);
+                      usePlayer.getState().seek(t);
+                      addByHand(api, el.id, t);
+                    }}
+                    className="absolute flex items-center gap-1 whitespace-nowrap rounded-[13px] border-2 border-dashed px-2.5 text-xs font-bold"
+                    style={{ left: Math.max(0, ...mine.map((b) => b.start + b.dur)) * zoom + 3, top: 5, height: LANE - 4, borderColor: wash(color, 60), color: deep(color) }}
+                  >
+                    <Plus weight="bold" className="size-3" /> New beat
+                  </button>
+                ) : null}
               </div>
             </div>
           );
@@ -527,10 +554,10 @@ export function Timeline() {
                   const speaker = a.who ? doc.elements.find((e) => e.id === a.who) : undefined;
                   const c = speaker ? hue(speaker) : look.color;
                   return (
-                    <div key={a.id} role="button" tabIndex={0} aria-label={`${look.label}: ${a.text}`} title={a.text} onPointerDown={dragSound(a, "move")} onKeyDown={(e) => e.key === "Enter" && set({ sel: { kind: "audio", id: a.id } })} className={cn(clip, "flex cursor-grab items-center gap-1 px-2", kind === "ambience" && "overflow-clip", on && "z-10 ring-2")} style={{ left: start * zoom, width: Math.max(9, a.dur * zoom - 2), top: 5 + lanes.get(a.id)! * LANE, height: LANE - 4, background: wash(c, 20), borderColor: c, color: deep(c), ["--tw-ring-color" as string]: c }}>
+                    <div key={a.id} role="button" tabIndex={0} aria-label={`${look.label}: ${a.text}`} title={a.text} onPointerDown={dragSound(a, "move")} onKeyDown={(e) => e.key === "Enter" && set({ sel: { kind: "audio", id: a.id } })} className={cn(clip, "flex items-center gap-1 px-2", editing ? "cursor-grab" : "cursor-pointer", kind === "ambience" && "overflow-clip", on && "z-10 ring-2")} style={{ left: start * zoom, width: Math.max(9, a.dur * zoom - 2), top: 5 + lanes.get(a.id)! * LANE, height: LANE - 4, background: wash(c, 20), borderColor: c, color: deep(c), ["--tw-ring-color" as string]: c }}>
                       {a.tie ? <LinkSimple weight="bold" className="size-3 shrink-0" aria-label="Moves with its action" /> : null}
                       <span className={cn("truncate text-xs font-bold", kind === "ambience" && "sticky left-[148px]")}>{a.text}</span>
-                      {on ? <span className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize" onPointerDown={dragSound(a, "end")} /> : null}
+                      {on && editing ? <span className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize" onPointerDown={dragSound(a, "end")} /> : null}
                     </div>
                   );
                 })}
@@ -539,7 +566,7 @@ export function Timeline() {
           );
         })}
         {filter === "sound" && !sounds.length ? <p className="sticky left-0 w-[min(100vw,720px)] p-6 text-sm text-muted-foreground">No sound in this scene yet. Press Add for an effect, background sound or music.</p> : null}
-        {doc.elements.length || filter === "sound" || filter === "place" ? null : <p className="sticky left-0 w-[min(100vw,720px)] p-6 text-sm text-muted-foreground">Nothing on stage yet. Say what happens above, and whoever it needs walks on.</p>}
+        {doc.elements.length || filter === "sound" || filter === "place" ? null : <p className="sticky left-0 w-[min(100vw,720px)] p-6 text-sm text-muted-foreground">Nothing on stage yet. Press the wand below and say what happens, and whoever it needs walks on.</p>}
 
         <div className="pointer-events-none absolute inset-y-0 z-[35] overflow-x-clip" style={{ left: HEAD, right: 0 }}>
           <div ref={head} className="absolute inset-y-0 left-0 z-10 w-0.5 -translate-x-px bg-brand-700">

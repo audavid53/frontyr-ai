@@ -3,9 +3,9 @@
 import { clamp } from "@/lib/utils";
 import type { Project, Vec3 } from "@/lib/types";
 import { actSit } from "./acting";
-import { isAction, rigBeat } from "./actions";
+import { physical } from "./physical";
 import { foldOver } from "./rig";
-import { compile, TEMPO } from "./engine";
+import { carried, compile, TEMPO } from "./engine";
 import { rephase } from "./pose-tools";
 import { makeBeat, makeElement, makeShot, ELEMENT_COLORS } from "./make";
 import { MOVES, moveOf } from "./moves";
@@ -63,7 +63,8 @@ export function suggest(beat: Beat, layer: Layer, el: AnimElement | undefined, t
   const b = structuredClone(beat);
   const m = moveOf(b.move);
   const pick = <T,>(list: readonly T[]) => list[take % list.length];
-  if (b.rig) {
+  // How far and how long a walk is, is a matter of its path, as ever.
+  if (b.rig && !(carried(b) && (layer === "timing" || layer === "path"))) {
     const r = b.rig;
     // Another take of the same action: the wind-up deeper or shallower, the snap or the strength changed. The physics does the rest.
     if (layer === "pose") {
@@ -162,7 +163,7 @@ export function easeByRole(b: Beat, take = 0): NonNullable<Beat["poses"]> {
 
 /** How far into the settle of one action the next one may start: what is left of the landing goes into it. */
 const RUN_ON = 0.45;
-/** Plain readings turned into acting where the app knows how: a single action goes to the physics rig, sitting takes the character's manner and the seat that is there. */
+/** Plain readings turned into beats of the rig, each starting where the one before it left the body. Sitting takes the character's manner and the seat that is there. */
 export function actOut(doc: AnimDoc, beats: Beat[]): Beat[] {
   const out: Beat[] = [];
   /** The last whole-body beat of each element, as it was read and as it is now. */
@@ -174,12 +175,12 @@ export function actOut(doc: AnimDoc, beats: Beat[]): Beat[] {
     let start = b.start + moved;
     // A performance is as long as it is: what follows on waits for it.
     if (whole && last && b.start >= last.was.start + last.was.dur - 0.05) {
-      const flows = last.now.rig && !last.now.rig.fall && (b.rig || isAction(b.move));
+      const flows = last.now.rig && !last.now.rig.fall;
       start = last.now.start + last.now.dur - (flows ? last.now.settle.secs * RUN_ON : 0);
     } else if (whole && last?.now.poses) start = Math.max(start, last.now.start + last.now.dur);
     const placed = { ...b, start: Math.max(0, Math.round(start * 1000) / 1000) };
     const all = { ...doc, beats: [...doc.beats, ...out] };
-    const made = b.rig || isAction(b.move) ? rigBeat(all, placed) : [b.move === "sit" ? actSit(compile(all), placed) : placed];
+    const made = physical(all, b.move === "sit" && !b.rig && !b.poses ? actSit(compile(all), placed) : placed);
     out.push(...made);
     if (whole) body.set(b.el, { was: b, now: made.at(-1)! });
     moved = made.at(-1)!.start - b.start;
@@ -200,8 +201,8 @@ export function keepLocked(old: Beat, next: Beat): Beat {
     if (l === "pose") Object.assign(out, { move: old.move, poses: old.poses, rig: old.rig, drawnFor: old.drawnFor, physics: old.physics, keys: old.keys, edits: old.edits, free: old.free, settle: { ...out.settle, pose: old.settle.pose } });
     if (l === "timing") Object.assign(out, { start: old.start, dur: old.dur, antic: { ...out.antic, secs: old.antic.secs }, settle: { ...out.settle, secs: old.settle.secs } });
     // How far and which way a rig beat goes is where its end pose stands.
-    if (l === "path" && out.rig && old.rig) out.rig = { ...out.rig, end: old.rig.end };
-    if (l === "path" && !old.rig) Object.assign(out, { path: old.path, turn: old.turn });
+    if (l === "path" && out.rig && old.rig && !old.path.to.some(Boolean)) out.rig = { ...out.rig, end: old.rig.end };
+    if (l === "path" && (!old.rig || old.path.to.some(Boolean))) Object.assign(out, { path: old.path, turn: old.turn });
     if (l === "arcs") Object.assign(out, old.free ? { ...(old.poses ? {} : { free: old.free }), arc: old.arc } : { arc: old.arc });
     if (l === "spacing") {
       out.spacing = old.spacing;

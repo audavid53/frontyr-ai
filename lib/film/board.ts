@@ -1,5 +1,6 @@
 // The storyboard: a drawn frame for each spot of a scene that carries the story. It starts from the animatic, so the frame
 // has the shot's own camera and staging, and is painted over with the real characters and place.
+import { isForce } from "@/lib/beats/actions";
 import { phases } from "@/lib/beats/engine";
 import { moveOf } from "@/lib/beats/moves";
 import type { AnimDoc, Beat, Shot } from "@/lib/beats/types";
@@ -11,9 +12,9 @@ const r = (n: number) => Math.round(n * 1000) / 1000;
 /** The drawing everybody remembers of a beat: the top of a jump, the hit, the middle of a line. */
 function peak(b: Beat): number {
   const p = phases(b);
-  return b.start + p.antic + p.action * (b.rig || moveOf(b.move).impact || moveOf(b.move).airborne ? 0.55 : 0.6);
+  return b.start + p.antic + p.action * (isForce(b) || moveOf(b.move).impact || moveOf(b.move).airborne ? 0.55 : 0.6);
 }
-const weight = (b: Beat) => (b.rig || moveOf(b.move).impact ? 3 : 1) + (b.speech?.line ? 1.5 : 0) + (b.poses ? 1 : 0) + b.feeling;
+const weight = (b: Beat) => (isForce(b) || moveOf(b.move).impact ? 3 : 1) + (b.speech?.line ? 1.5 : 0) + (b.poses ? 1 : 0) + b.feeling;
 
 export interface Spot { id: string; shot: Shot; t: number; note: string }
 /** One frame a shot, on the moment it is about. A long shot with more to tell gets up to three. */

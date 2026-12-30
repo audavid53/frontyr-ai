@@ -2,15 +2,15 @@
 // One scene on its stage and timeline. As an animatic it is drawings held still, cut and heard like the film; with motion
 // the same beats move; in export its shots are handed to video models.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowsClockwise, CircleNotch, Eye, PersonSimpleRun, Scissors, SpeakerHigh, X } from "@phosphor-icons/react";
+import { ArrowsClockwise, CircleNotch, Cursor, Eye, PencilSimple, PersonSimpleRun, Scissors, SpeakerHigh, X } from "@phosphor-icons/react";
 import { Popover, Toggle } from "@/components/beats/fields";
 import { shotGroups, viewAt, writeShot } from "@/components/beats/generate";
 import { duplicateBeat, Inspector, removeBeat, removeElement, removeShot, removeSound } from "@/components/beats/inspector";
 import { ElementsPanel } from "@/components/beats/panels";
 import { PlanView } from "@/components/beats/plan-view";
-import { PromptBar } from "@/components/beats/prompt-bar";
+import { PromptDock } from "@/components/beats/prompt-bar";
 import { Stage3D } from "@/components/beats/stage-3d";
-import { EditorContext, useEditorApi, usePlayer, useView, type EditorApi, type Look } from "@/components/beats/state";
+import { EditorContext, letGo, useEditorApi, usePlayer, useView, type EditorApi, type Look } from "@/components/beats/state";
 import { Timeline, Transport } from "@/components/beats/timeline";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -107,7 +107,11 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
         e.preventDefault();
         const b = doc.beats.find((x) => x.id === s.id);
         if (b) duplicateBeat(edit, b);
-      } else if (e.key === "Escape") useView.getState().set({ sel: null, ball: null });
+      } else if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) setEditing(!useView.getState().editing);
+      else if (e.key === "Escape") {
+        if (useView.getState().tool) useView.getState().set({ tool: null });
+        else letGo();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -118,7 +122,7 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
   return (
     <EditorContext.Provider value={api}>
       <SoundTrack doc={doc} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div className={cn("flex min-h-0 flex-1", exporting && "max-lg:flex-col")}>
           {panel === "add" && !exporting ? (
             <aside aria-label="Add" className="fixed inset-x-0 bottom-0 z-40 flex h-[62dvh] flex-col overflow-hidden rounded-t-[28px] bg-white shadow-dock lg:static lg:z-auto lg:h-auto lg:w-[290px] lg:shrink-0 lg:rounded-none lg:border-r lg:border-border/70 lg:shadow-none">
@@ -132,7 +136,7 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
             </aside>
           ) : null}
           <main className={cn("relative flex min-w-0 flex-1 flex-col", exporting && "max-lg:h-[34dvh] max-lg:flex-none")}>
-            <div className={cn("flex min-h-0 flex-1 gap-3 p-3 pb-2", mode === "layout" && "flex-col xl:flex-row")}>
+            <div onClick={(e) => e.target === e.currentTarget && letGo()} className={cn("flex min-h-0 flex-1 gap-3 p-3 pb-2", mode === "layout" && "flex-col xl:flex-row")}>
               {mode === "layout" ? <div className="min-h-0 min-w-0 flex-1"><PlanView /></div> : null}
               <Stage3D className="flex min-h-0 min-w-0 flex-1">{exporting ? <Takes /> : boards ? <BoardOverlay /> : null}</Stage3D>
             </div>
@@ -143,7 +147,10 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
                 ))}
               </div>
             ) : null}
-            <div className="absolute right-4 top-4 z-10 rounded-full bg-white shadow-sm"><ViewMenu id={project.id} /></div>
+            <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
+              {exporting || boards ? null : <Modes />}
+              <div className="rounded-full bg-white shadow-sm"><ViewMenu id={project.id} /></div>
+            </div>
             {empty ? (
               <div className="absolute inset-0 grid place-items-center bg-background/80 text-sm font-bold">
                 <span className="flex items-center gap-2"><CircleNotch weight="bold" className="size-5 animate-spin text-brand-600" /> Laying out {scene.name}…</span>
@@ -153,23 +160,33 @@ export function SceneEditor({ project, scene, step }: { project: Project; scene:
           {exporting ? (
             <aside aria-label="Export" className="min-h-0 overflow-y-auto bg-white max-lg:flex-1 lg:w-[380px] lg:shrink-0 lg:border-l lg:border-border/70"><ExportPanel /></aside>
           ) : sel ? (
-            <aside aria-label="Properties" className={cn(sel.kind === "beat" && !tune && "max-lg:hidden", "fixed inset-x-0 bottom-0 z-40 h-[46dvh] overflow-hidden rounded-t-[28px] shadow-dock lg:static lg:z-auto lg:h-auto lg:w-[300px] lg:shrink-0 lg:rounded-none lg:border-l lg:border-border/70 lg:shadow-none")}>
-              <Inspector onClose={sel.kind === "beat" && window.innerWidth < 1024 ? () => set({ tune: false }) : undefined} />
+            <aside aria-label="Properties" className={cn(!tune && "max-lg:hidden", "fixed inset-x-0 bottom-0 z-40 h-[46dvh] overflow-hidden rounded-t-[28px] shadow-dock lg:static lg:z-auto lg:h-auto lg:w-[300px] lg:shrink-0 lg:rounded-none lg:border-l lg:border-border/70 lg:shadow-none")}>
+              <Inspector onClose={window.innerWidth < 1024 ? () => set({ tune: false }) : undefined} />
             </aside>
           ) : null}
         </div>
         {exporting || boards ? null : (
-          <>
-            <Actions />
-            <PromptBar />
-          </>
+          <Actions />
         )}
         <div className={cn("flex shrink-0 flex-col bg-white", exporting ? "h-[190px] max-lg:hidden" : boards ? "h-[56dvh] lg:h-[52dvh]" : "h-[31dvh] min-h-[190px] lg:h-[34dvh] lg:min-h-[256px]")}>
           <Transport />
           {boards ? <Storyboard /> : <Timeline />}
         </div>
+        {exporting || boards ? null : <PromptDock />}
       </div>
     </EditorContext.Provider>
+  );
+}
+
+const setEditing = (editing: boolean) => useView.getState().set({ editing, ...(editing ? {} : { layer: null, handle: null }) });
+/** Looking or changing. In View nothing on the stage or the timeline can be moved by accident. */
+function Modes() {
+  const editing = useView((s) => s.editing);
+  return (
+    <div role="radiogroup" aria-label="Mode" className="flex rounded-full bg-white p-1 text-xs font-extrabold shadow-sm">
+      <button role="radio" aria-checked={!editing} title="Look around. Dragging changes nothing. (E)" onClick={() => setEditing(false)} className={cn("flex h-7 items-center gap-1 rounded-full px-3", !editing ? "bg-[#16210c] text-white" : "text-foreground/65")}><Cursor weight="fill" className="size-3.5" /> Look</button>
+      <button role="radio" aria-checked={editing} title="Pull poses, move people, drag beats. (E)" onClick={() => setEditing(true)} className={cn("flex h-7 items-center gap-1 rounded-full px-3", editing ? "bg-[#ff7a59] text-[#2b0d05]" : "text-foreground/65")}><PencilSimple weight="fill" className="size-3.5" /> Edit</button>
+    </div>
   );
 }
 
@@ -188,7 +205,7 @@ function ViewMenu({ id }: { id: string }) {
           <div className="flex flex-col items-stretch gap-0.5">
             <Toggle on={camera === "free"} onClick={() => set({ camera: camera === "free" ? "shot" : "free" })}>Walk around the set</Toggle>
             <Toggle on={arcs} onClick={() => set({ arcs: !arcs })}>Arcs of the selected beat</Toggle>
-            <Toggle on={ghosts} onClick={() => set({ ghosts: !ghosts })}>Onion skin while posing</Toggle>
+            <Toggle on={ghosts} onClick={() => set({ ghosts: !ghosts })}>Physics between the poses</Toggle>
             <Toggle on={thirds} onClick={() => set({ thirds: !thirds })}>Rule of thirds grid</Toggle>
             {hasReference(id) ? <Toggle on={reference} onClick={() => set({ reference: !reference })}>Compare with the video</Toggle> : null}
           </div>

@@ -1,17 +1,13 @@
 "use client";
 // The key poses of a beat: the strip, and everything about the one that is open. The stage handles the pulling.
-import { useState } from "react";
-import { ArrowsLeftRight, CircleNotch, Copy, MagicWand, Plus, Trash } from "@phosphor-icons/react";
+import { ArrowsLeftRight, Copy, Plus, Trash } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { originOf, phases, poseTimes } from "@/lib/beats/engine";
 import { addPose, canPose, mirrorPose, posesFrom, setPoses } from "@/lib/beats/pose-tools";
 import { BALL_LABEL, isEnd, JOINT_LABEL, SPACING_LABEL, SPACINGS, type Ball, type Beat, type BodyKey, type Joint, type Shoulder } from "@/lib/beats/types";
 import { cn, uid } from "@/lib/utils";
-import { saveVersion } from "@/lib/store";
-import { Section, Slide, Words } from "./fields";
-import { placeWithSet } from "@/lib/world/look";
-import { redrawPose } from "./generate";
+import { Section, Slide } from "./fields";
 import { SpacingIcon } from "./spacing-icon";
 import { useEditorApi, usePlayer, useView } from "./state";
 
@@ -40,10 +36,8 @@ export function SimplifyButton({ beat }: { beat: Beat }) {
 }
 
 export function PosePanel({ beat, actions }: { beat: Beat; actions?: React.ReactNode }) {
-  const { compiled, doc, project, aspect, edit, live, commit, show } = useEditorApi();
+  const { compiled, edit, live, commit } = useEditorApi();
   const { pose, layer, handle, set } = useView();
-  const [busy, setBusy] = useState("");
-  const [words, setWords] = useState("");
   const poses = beat.poses ?? [];
   const times = poseTimes(beat);
   const i = Math.max(-1, poses.findIndex((k) => k.id === pose));
@@ -74,22 +68,6 @@ export function PosePanel({ beat, actions }: { beat: Beat; actions?: React.React
       if (b) b.poses = next;
     });
     set({ pose: next.find((k) => !poses.some((p) => p.id === k.id))!.id });
-  };
-  const redraw = async () => {
-    if (!key) return;
-    setBusy("Redrawing");
-    try {
-      const r = await redrawPose(doc, beat, key.id, words, { aspect, env: placeWithSet(project.environments.find((e) => e.id === doc.envId)), show, step: setBusy });
-      if (!r.beat) return toast(`${r.problem ?? "That pose could not be drawn"}.`, "error");
-      await saveVersion(project.id, "Before redrawing a pose");
-      edit((d) => {
-        const n = d.beats.findIndex((x) => x.id === beat.id);
-        if (n >= 0) d.beats[n] = r.beat!;
-      });
-      setWords("");
-    } finally {
-      setBusy("");
-    }
   };
   const shoulders = key?.shoulders ?? { L: [0, 0] as Shoulder, R: [0, 0] as Shoulder };
   const cm = (v: number) => `${Math.round(v * 100 * (originOf(compiled, beat)?.height ?? 1.7))} cm`;
@@ -171,12 +149,6 @@ export function PosePanel({ beat, actions }: { beat: Beat; actions?: React.React
               })}
             </div>
           </fieldset>
-          <div className="mt-2.5">
-            <Words label="How to redraw this pose" rows={2} value={words} placeholder="Redraw it: chin higher, one shoulder up" onDone={setWords} />
-            <Button size="sm" className="mt-1.5 w-full" disabled={!!busy} onClick={redraw}>
-              {busy ? <CircleNotch weight="bold" className="animate-spin" /> : <MagicWand weight="fill" />} {busy ? `${busy}…` : "Redraw only this pose"}
-            </Button>
-          </div>
           <div className="mt-1.5 flex gap-1">
             <Button size="sm" variant="ghost" onClick={() => change((k) => void Object.assign(k, mirrorPose(k)))}>
               <ArrowsLeftRight weight="bold" /> Mirror
