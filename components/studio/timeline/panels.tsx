@@ -32,7 +32,9 @@ import type { MotionSection } from "@/lib/types";
 import { KeyLane, PacingLane } from "./key-lanes";
 import { HOLD_WORDS, MOTION_INFO, POSE_INFO } from "@/lib/motions";
 import { movementWords, shotsInRange } from "@/lib/render";
-import { DEFAULT_VOICE, ELEVEN_VOICES } from "@/lib/voices";
+import { canSpeak, lineCost, NO_VOICE, speakLine } from "@/lib/voice-line";
+import { DEFAULT_VOICE } from "@/lib/voices";
+import { VoicePicker } from "../voice-picker";
 import { useCredits } from "@/lib/use-credits";
 import { useProjects } from "@/lib/store";
 import { rigFor, rigUrl } from "@/lib/rig";
@@ -525,38 +527,25 @@ export function playClip(clip: DialogueClip | SoundClip) {
 
 export type AudioSection = "voice" | "text";
 
-/** Generate one clip with ElevenLabs: a line in the character's voice, or a sound effect. */
+/** Generate one clip: a line in the character's voice, or a sound effect. */
 export async function generateClipAudio(project: Project, clip: DialogueClip | SoundClip): Promise<string> {
   if (clip.kind === "dialogue") {
     const char = project.characters.find((c) => c.id === clip.characterId);
-    const r = await api<{ url: string }>("/api/ai/audio", { kind: "voice", text: clip.text, delivery: clip.delivery, voice: char?.elevenVoice ?? DEFAULT_VOICE });
-    return r.url;
+    return speakLine({ text: clip.text, delivery: clip.delivery, voice: char?.elevenVoice ?? DEFAULT_VOICE, tune: char?.voiceTune });
   }
   const r = await api<{ url: string }>("/api/ai/audio", { kind: "sfx", text: clip.text || clip.label, seconds: Math.min(22, Math.max(0.5, clip.end - clip.start)) });
   return r.url;
 }
 
-/** A voice picker that sets the character's ElevenLabs voice for all their lines. */
-export function VoicePicker({ value, onChange, color }: { value?: string; onChange: (id: string) => void; color: string }) {
-  return (
-    <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-      {ELEVEN_VOICES.map((v) => (
-        <Chip key={v.id} className="h-auto shrink-0 flex-col items-start py-1.5" active={(value ?? DEFAULT_VOICE) === v.id} color={color} onClick={() => onChange(v.id)}>
-          <span className="text-[12px] font-extrabold">{v.name}</span>
-          <span className="text-[10px] font-semibold opacity-75">{v.note}</span>
-        </Chip>
-      ))}
-    </div>
-  );
-}
-
 function ElevenGenerate({ project, clip, patch }: { project: Project; clip: DialogueClip | SoundClip; patch: Patch<DialogueClip | SoundClip> }) {
   const update = useProjects((s) => s.update);
-  const { audio, prices } = useCredits();
+  const credits = useCredits();
+  const { prices } = credits;
   const [busy, setBusy] = useState(false);
   const isLine = clip.kind === "dialogue";
   const char = isLine ? project.characters.find((c) => c.id === clip.characterId) : undefined;
-  const cost = isLine ? (prices?.audioVoice ?? 1) : (prices?.audioSfx ?? 2);
+  const audio = isLine ? canSpeak(credits, char?.elevenVoice) : credits.audio;
+  const cost = isLine ? lineCost(prices, char?.elevenVoice) : (prices?.audioSfx ?? 2);
   const go = async () => {
     setBusy(true);
     try {
@@ -571,12 +560,12 @@ function ElevenGenerate({ project, clip, patch }: { project: Project; clip: Dial
   };
   return (
     <div className="space-y-2 rounded-[18px] bg-black/[0.03] p-3">
-      <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">ElevenLabs · {isLine ? `${char?.name ?? "character"}'s voice` : "sound effect"}</p>
+      <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">{isLine ? `${char?.name ?? "character"}'s voice` : "sound effect"}</p>
       {isLine && char ? <VoicePicker value={char.elevenVoice} color={char.color} onChange={(id) => update(project.id, (d) => void (d.characters.find((x) => x.id === char.id)!.elevenVoice = id))} /> : null}
       <Button variant="primary" className="w-full" disabled={busy || !audio} onClick={go}>
         <Sparkle weight="fill" className={cn(busy && "animate-spin")} /> {busy ? "Generating…" : `Generate ${isLine ? "line" : "effect"} · ${cost} credit${cost === 1 ? "" : "s"}`}
       </Button>
-      {!audio ? <p className="text-[11px] text-muted-foreground">Needs ELEVENLABS_API_KEY on the server.</p> : null}
+      {!audio ? <p className="text-[11px] text-muted-foreground">{NO_VOICE}</p> : null}
     </div>
   );
 }

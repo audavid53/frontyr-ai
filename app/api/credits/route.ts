@@ -15,6 +15,10 @@ export async function GET() {
         videoOptions: features.video ? availableOptions() : [],
         images: imageModels(),
         audio: features.audio,
+        /** The user's own voices, and whether new ones can be made (that needs a transcript of the agreement). */
+        voices: features.voices && !user.guest,
+        cloning: features.voices && features.ai && !user.guest,
+        casting: features.casting && !user.guest,
         tripo: features.tripo && !user.guest,
         motion: { unimate: features.unimate && !user.guest, blender: features.blender && !user.guest },
         billing: features.billing && !user.guest,
