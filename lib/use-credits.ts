@@ -11,6 +11,9 @@ interface CreditsState {
   images: { seedream: boolean; "nano-banana": boolean; "gpt-image": boolean };
   billing: boolean;
   audio: boolean;
+  /** Sound effects can be made, and whether our own Stable Audio worker makes them. */
+  effects: boolean;
+  ownEffects: boolean;
   /** The user's own voices can speak, and new ones can be cloned. */
   voices: boolean;
   cloning: boolean;
@@ -29,6 +32,8 @@ export const useCreditsStore = create<CreditsState>((set) => ({
   images: { seedream: false, "nano-banana": false, "gpt-image": false },
   billing: false,
   audio: false,
+  effects: false,
+  ownEffects: false,
   voices: false,
   cloning: false,
   casting: false,
@@ -38,7 +43,7 @@ export const useCreditsStore = create<CreditsState>((set) => ({
   refresh: () => {
     fetch("/api/credits", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && set({ balance: d.balance, video: d.video, videoOptions: d.videoOptions ?? [], images: d.images ?? { seedream: false, "nano-banana": false, "gpt-image": false }, billing: !!d.billing, audio: !!d.audio, voices: !!d.voices, cloning: !!d.cloning, casting: !!d.casting, tripo: !!d.tripo, motion: d.motion ?? { unimate: false, blender: false }, prices: d.prices }))
+      .then((d) => d && set({ balance: d.balance, video: d.video, videoOptions: d.videoOptions ?? [], images: d.images ?? { seedream: false, "nano-banana": false, "gpt-image": false }, billing: !!d.billing, audio: !!d.audio, effects: !!d.effects, ownEffects: !!d.ownEffects, voices: !!d.voices, cloning: !!d.cloning, casting: !!d.casting, tripo: !!d.tripo, motion: d.motion ?? { unimate: false, blender: false }, prices: d.prices }))
       .catch(() => {});
   },
 }));

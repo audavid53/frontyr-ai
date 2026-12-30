@@ -1,6 +1,6 @@
 import "server-only";
 import { supa, rpc } from "./supabase";
-import { env } from "./env";
+import { env, features } from "./env";
 import { HttpError } from "./errors";
 import { perSecond, VIDEO_OPTIONS, type VideoMode, type VideoOptionId } from "@/lib/video-options";
 
@@ -25,7 +25,8 @@ export const PRICES = {
   tts: 1,
   /** ElevenLabs */
   audioVoice: 1,
-  audioSfx: 1,
+  /** Effects from our own worker cost about $0.0001 each, so they are free within limits. */
+  audioSfx: features.effects ? 0 : 1,
   /** A line in the user's own voice: a second or two of GPU time, far under one credit, so it is free within limits. */
   voiceLine: 0,
   /** One take of a voice made from a description. */

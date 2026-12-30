@@ -227,7 +227,7 @@ function Actions() {
   const [busy, setBusy] = useState("");
   const stop = useRef(false);
   const silent = missingAudio(doc.audio);
-  const audio = silent.every((a) => (a.kind === "voice" ? canSpeak(credits, voiceOf(project, scene.id, a)) : credits.audio));
+  const audio = silent.every((a) => (a.kind === "voice" ? canSpeak(credits, voiceOf(project, scene.id, a)) : credits.effects));
   const cost = silent.reduce((n, a) => n + (a.kind === "voice" ? lineCost(prices, voiceOf(project, scene.id, a)) : (prices?.audioSfx ?? 2)), 0);
   const held = doc.beats.filter((b) => b.held).sort((a, b) => a.start - b.start);
   const chosen = sel?.kind === "beat" ? held.find((b) => b.id === sel.id) : undefined;
@@ -331,7 +331,7 @@ function Actions() {
     return doc.elements.length ? (
       <div className={row}>
         {isBehind(scene) ? <Button size="sm" variant="primary" className={pill} onClick={() => void again()}><ArrowsClockwise weight="bold" /> The script changed. Lay it out again</Button> : null}
-        {silent.length ? <Button size="sm" className={pill} disabled={!audio} title={audio ? "" : "A voice or effect here is not set up on the server yet. Stand-in sounds play until then."} onClick={() => void record()}><SpeakerHigh weight="fill" className="text-[#f25ca2]" /> Record {silent.length === 1 ? "the sound" : `all ${silent.length} sounds`}{audio ? ` · ${cost} credits` : ""}</Button> : null}
+        {silent.length ? <Button size="sm" className={pill} disabled={!audio} title={audio ? "" : "A voice or effect here is not set up on the server yet. Stand-in sounds play until then."} onClick={() => void record()}><SpeakerHigh weight="fill" className="text-[#f25ca2]" /> Record {silent.length === 1 ? "the sound" : `all ${silent.length} sounds`}{audio && cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}</Button> : null}
         {doc.beats.length ? <Button size="sm" className={pill} onClick={cut}><Scissors weight="fill" className="text-[#ff9f1c]" /> Cut it again</Button> : null}
       </div>
     ) : null;

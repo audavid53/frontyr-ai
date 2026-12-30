@@ -1,5 +1,6 @@
 "use client";
 // Speaking one line, whoever the voice belongs to: a stock voice answers at once, one of the user's own is a short job.
+// Sound effects work the same way: at once from ElevenLabs, or a short job on our own worker.
 import { api, ApiError } from "./api";
 import { isOwnVoice, type VoiceTune } from "./voice-tune";
 
@@ -19,13 +20,19 @@ export async function speakLine(line: Line): Promise<string> {
   return finished(job);
 }
 
-/** Looks at a voice job until it is done, and gives the sound. */
+/** A sound from a description. A looping one is a background that repeats without a gap. */
+export async function makeSound(text: string, seconds: number, loop = false): Promise<string> {
+  const r = await api<{ url?: string; job?: Job }>("/api/ai/audio", { kind: "sfx", text, seconds: Math.min(22, Math.max(0.5, Math.round(seconds * 10) / 10)), loop });
+  return r.job ? finished(r.job) : r.url!;
+}
+
+/** Looks at a voice or sound job until it is done, and gives the sound. */
 export async function finished(job: Job): Promise<string> {
-  // The first line after a quiet spell also waits for the worker to start.
+  // The first one after a quiet spell also waits for the worker to start.
   const until = Date.now() + 8 * 60_000;
   let misses = 0;
   while (job.status === "running") {
-    if (Date.now() > until) throw new Error("The voice took too long. Try again.");
+    if (Date.now() > until) throw new Error("This took too long. Try again.");
     await wait(1200);
     try {
       ({ job } = await api<{ job: Job }>(`/api/gen/${job.id}`));
@@ -35,6 +42,6 @@ export async function finished(job: Job): Promise<string> {
       if ((e instanceof ApiError && e.status < 500) || ++misses > 5) throw e;
     }
   }
-  if (job.status === "failed" || !job.url) throw new Error(job.error ?? "The line could not be spoken. Try again.");
+  if (job.status === "failed" || !job.url) throw new Error(job.error ?? "This could not be recorded. Try again.");
   return job.url;
 }

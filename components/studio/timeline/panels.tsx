@@ -32,7 +32,7 @@ import type { MotionSection } from "@/lib/types";
 import { KeyLane, PacingLane } from "./key-lanes";
 import { HOLD_WORDS, MOTION_INFO, POSE_INFO } from "@/lib/motions";
 import { movementWords, shotsInRange } from "@/lib/render";
-import { canSpeak, lineCost, NO_VOICE, speakLine } from "@/lib/voice-line";
+import { canSpeak, lineCost, NO_VOICE, makeSound, speakLine } from "@/lib/voice-line";
 import { DEFAULT_VOICE } from "@/lib/voices";
 import { VoicePicker } from "../voice-picker";
 import { useCredits } from "@/lib/use-credits";
@@ -533,8 +533,7 @@ export async function generateClipAudio(project: Project, clip: DialogueClip | S
     const char = project.characters.find((c) => c.id === clip.characterId);
     return speakLine({ text: clip.text, delivery: clip.delivery, voice: char?.elevenVoice ?? DEFAULT_VOICE, tune: char?.voiceTune });
   }
-  const r = await api<{ url: string }>("/api/ai/audio", { kind: "sfx", text: clip.text || clip.label, seconds: Math.min(22, Math.max(0.5, clip.end - clip.start)) });
-  return r.url;
+  return makeSound(clip.text || clip.label, clip.end - clip.start, clip.kind === "ambience");
 }
 
 function ElevenGenerate({ project, clip, patch }: { project: Project; clip: DialogueClip | SoundClip; patch: Patch<DialogueClip | SoundClip> }) {
@@ -544,7 +543,7 @@ function ElevenGenerate({ project, clip, patch }: { project: Project; clip: Dial
   const [busy, setBusy] = useState(false);
   const isLine = clip.kind === "dialogue";
   const char = isLine ? project.characters.find((c) => c.id === clip.characterId) : undefined;
-  const audio = isLine ? canSpeak(credits, char?.elevenVoice) : credits.audio;
+  const audio = isLine ? canSpeak(credits, char?.elevenVoice) : credits.effects;
   const cost = isLine ? lineCost(prices, char?.elevenVoice) : (prices?.audioSfx ?? 2);
   const go = async () => {
     setBusy(true);
@@ -563,9 +562,10 @@ function ElevenGenerate({ project, clip, patch }: { project: Project; clip: Dial
       <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted-foreground">{isLine ? `${char?.name ?? "character"}'s voice` : "sound effect"}</p>
       {isLine && char ? <VoicePicker value={char.elevenVoice} color={char.color} onChange={(id) => update(project.id, (d) => void (d.characters.find((x) => x.id === char.id)!.elevenVoice = id))} /> : null}
       <Button variant="primary" className="w-full" disabled={busy || !audio} onClick={go}>
-        <Sparkle weight="fill" className={cn(busy && "animate-spin")} /> {busy ? "Generating…" : `Generate ${isLine ? "line" : "effect"} · ${cost} credit${cost === 1 ? "" : "s"}`}
+        <Sparkle weight="fill" className={cn(busy && "animate-spin")} /> {busy ? "Generating…" : `Generate ${isLine ? "line" : "effect"}${cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}`}
       </Button>
       {!audio ? <p className="text-[11px] text-muted-foreground">{NO_VOICE}</p> : null}
+      {!isLine && credits.ownEffects ? <p className="text-[11px] text-muted-foreground">Sound effects powered by Stability AI</p> : null}
     </div>
   );
 }

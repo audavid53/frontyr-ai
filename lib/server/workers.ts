@@ -76,8 +76,8 @@ export async function runpodStatus<T>(endpoint: string, id: string): Promise<{ s
   return { status: body.status, output: body.output, error: body.error };
 }
 
-/** The voice worker marks what the person can fix with "input:", and those words are written for them. */
-export const voiceError = (e: string) => /^input: (.{3,160})$/.exec(e)?.[1] ?? "The line could not be spoken. Try again.";
+/** The voice and sound workers mark what the person can fix with "input:", and those words are written for them. */
+export const voiceError = (e: string, otherwise = "The line could not be spoken. Try again.") => /^input: (.{3,160})$/.exec(e)?.[1] ?? otherwise;
 
 /** Worker errors in plain words (never the raw traceback). */
 export const workerError = (e: string) => (/out of memory|CUDA/i.test(e) ? "the worker ran out of memory" : /no mesh|skinned/i.test(e) ? "the model has no rig to animate" : "the worker could not finish");

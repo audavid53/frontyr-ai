@@ -88,6 +88,20 @@ describe("speaking a line", () => {
   });
 });
 
+describe("a sound effect", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (body: unknown) => new Response(JSON.stringify(body));
+  it("takes an answer at once, or waits for the job", async () => {
+    const { makeSound } = await import("@/lib/voice-line");
+    const net = vi.fn(async (url: string, init?: RequestInit) => (void init, reply(url.startsWith("/api/gen/") ? { job: { id: "gj_1", status: "succeeded", url: "/media/job.mp3" } } : { job: { id: "gj_1", status: "running" } })));
+    vi.stubGlobal("fetch", net);
+    expect(await makeSound("rain on a roof", 60, true)).toBe("/media/job.mp3");
+    expect(JSON.parse(String(net.mock.calls[0][1]?.body))).toEqual({ kind: "sfx", text: "rain on a roof", seconds: 22, loop: true });
+    vi.stubGlobal("fetch", vi.fn(async () => reply({ url: "/media/now.mp3" })));
+    expect(await makeSound("door slam", 0.2)).toBe("/media/now.mp3");
+  });
+});
+
 describe("a character's voice in a film", () => {
   it("takes away recordings in the old voice, and only those", async () => {
     const { setVoice } = await import("@/lib/film/film");

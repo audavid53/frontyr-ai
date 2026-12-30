@@ -30,7 +30,7 @@ export function AudioBatch({ project }: { project: Project }) {
   const todo = [...lines, ...(effects ? sfx : [])].filter((c) => redo || c.audio?.source !== "tts" || !c.audio.url);
   const speakers = project.characters.filter((c) => lines.some((l) => l.characterId === c.id));
   const voiceOf = (c: DialogueClip) => project.characters.find((x) => x.id === c.characterId)?.elevenVoice;
-  const audio = todo.every((c) => (c.kind === "dialogue" ? canSpeak(credits, voiceOf(c)) : credits.audio));
+  const audio = todo.every((c) => (c.kind === "dialogue" ? canSpeak(credits, voiceOf(c)) : credits.effects));
   const cost = todo.reduce((n, c) => n + (c.kind === "dialogue" ? lineCost(prices, voiceOf(c)) : (prices?.audioSfx ?? 2)), 0);
 
   const run = async () => {
@@ -73,7 +73,7 @@ export function AudioBatch({ project }: { project: Project }) {
       </label>
       <Button variant="primary" className="w-full" disabled={!audio || !todo.length || done !== null} onClick={run}>
         <Sparkle weight="fill" className={cn(done !== null && "animate-spin")} />
-        {done !== null ? `Generating ${done + 1} of ${todo.length}…` : `Generate ${todo.length} clip${todo.length === 1 ? "" : "s"} · ${cost} credits`}
+        {done !== null ? `Generating ${done + 1} of ${todo.length}…` : `Generate ${todo.length} clip${todo.length === 1 ? "" : "s"}${cost ? ` · ${cost} credit${cost === 1 ? "" : "s"}` : ""}`}
       </Button>
       {!audio ? <p className="text-[11px] text-muted-foreground">{NO_VOICE}</p> : null}
     </div>

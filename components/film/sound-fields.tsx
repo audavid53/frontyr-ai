@@ -31,7 +31,7 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
   const character = project.characters.find((c) => c.id === speaker?.refId);
   const voice = a.kind === "voice";
   const spoken = voice ? voiceOf(project, scene.id, a) : undefined;
-  const audio = voice ? canSpeak(credits, spoken) : credits.audio;
+  const audio = voice ? canSpeak(credits, spoken) : credits.effects;
   const cost = voice ? lineCost(prices, spoken) : (prices?.audioSfx ?? 2);
   const near = doc.beats.filter((b) => b.id === a.tie || Math.abs(b.start - clipStart(doc, a)) < 6).slice(0, 30);
   const name = (id: string) => doc.elements.find((e) => e.id === id)?.name ?? "";
@@ -71,6 +71,7 @@ export function SoundFields({ clip: a }: { clip: AudioClip }) {
           {a.url ? "This is the finished sound." : voice ? (drafted ? "A draft voice made on your device reads the line for now." : "Your browser reads the line for now.") : a.builtin || foleyFor(a.text) ? "A sound made by the app stands in for now." : a.kind === "music" ? "" : "Silent until it is recorded. The app has no stand-in for these words."}
           {!audio && a.kind !== "music" && !a.url ? " This voice or effect is not set up on the server yet." : ""}
         </p>
+        {!voice && a.kind !== "music" && credits.ownEffects ? <p className="mt-1 text-[11.5px] text-muted-foreground">Sound effects powered by Stability AI</p> : null}
         {english && !a.url ? <DraftVoices /> : null}
       </Section>
       {voice && character ? (

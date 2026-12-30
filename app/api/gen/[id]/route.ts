@@ -30,6 +30,14 @@ async function settle(job: GenJob): Promise<GenJob> {
       if (!mp3) return finishGen(job, { status: "failed", error: "The line could not be spoken. Try again." });
       return finishGen(job, { status: "succeeded", output_url: await putObject(mediaKey(job.user_id, cast ? "voice-cast" : "voice", "mp3"), new Uint8Array(Buffer.from(mp3, "base64")), "audio/mpeg") });
     }
+    if (job.kind === "sfx") {
+      const again = "The sound could not be made. Try again.";
+      const r = await runpodStatus<{ mp3_b64?: string }>(env.runpodSfx, job.ref);
+      if (r.status === "IN_QUEUE" || r.status === "IN_PROGRESS") return job;
+      if (r.status !== "COMPLETED") return finishGen(job, { status: "failed", error: voiceError(r.error ?? "", again) });
+      if (!r.output?.mp3_b64) return finishGen(job, { status: "failed", error: again });
+      return finishGen(job, { status: "succeeded", output_url: await putObject(mediaKey(job.user_id, "sfx", "mp3"), new Uint8Array(Buffer.from(r.output.mp3_b64, "base64")), "audio/mpeg") });
+    }
     const endpoint = job.kind === "unimate" ? env.runpodUnimate : env.runpodBlender;
     const r = await runpodStatus<{ motions?: { glb_b64?: string }[]; glb_b64?: string }>(endpoint, job.ref);
     if (r.status === "IN_QUEUE" || r.status === "IN_PROGRESS") return job;
