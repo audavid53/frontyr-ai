@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Chair, ChatCircle, Cube, Flask, MagicWand, PersonSimpleRun, SignOut, Trash, TreePalm } from "@phosphor-icons/react";
+import { Books, CaretRight, Chair, ChatCircle, Cube, Flask, MagicWand, PersonSimpleRun, SignOut, Trash, TreePalm } from "@phosphor-icons/react";
 import { Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/chip";
@@ -23,6 +23,11 @@ import { api } from "@/lib/api";
 import { useView } from "@/components/beats/state";
 import { STEP_LOOK } from "@/components/film/look";
 import { pullRemoteProjects } from "@/lib/sync";
+import { CastRow } from "@/components/saved/cast-row";
+import { SavedPicture, type Shown } from "@/components/saved/picture";
+import { startWith, type Saved } from "@/lib/saved/items";
+import { useSaved } from "@/lib/saved/store";
+import { useLibrarySync } from "@/lib/saved/sync";
 
 const TILES: Record<string, { background: string; icon: React.ReactNode }> = {
   [RUN_SAMPLE_ID]: { background: "linear-gradient(160deg,#6fe0d5,#1d8f86)", icon: <PersonSimpleRun weight="fill" /> },
@@ -43,6 +48,9 @@ export function StudioHome() {
     return () => clearTimeout(id);
   }, []);
   const me = useMe();
+  const saved = useSaved();
+  const [cast, setCast] = useState<Saved[]>([]);
+  useLibrarySync();
   const { projects, hydrated, put, remove } = useProjects();
   const list = useMemo(() => Object.values(projects).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [projects]);
 
@@ -61,6 +69,7 @@ export function StudioHome() {
   const start = (words: string, how: "script" | "motion") => {
     const p = blankAnimation();
     p.film!.step = how;
+    startWith(p, cast, how === "motion");
     const line = (words.trim().split("\n").find((l) => l.trim() && !/^\s*(?:INT|EXT|I\/E)[.\s/]/i.test(l)) ?? "").trim().split(/[.!?]/)[0];
     if (line) Object.assign(p, { idea: words.trim(), title: (line[0].toUpperCase() + line.slice(1)).slice(0, 48) });
     put(p);
@@ -115,7 +124,12 @@ export function StudioHome() {
           placeholder="A courier races over rooftops with one hot soup. A pigeon wants it."
           className="field-sizing-content max-h-[40dvh] w-full resize-none bg-transparent px-1 text-lg leading-snug outline-none placeholder:text-muted-foreground"
         />
-        <div className="mt-1 flex flex-wrap justify-end gap-2">
+        <CastRow
+          cast={cast.flatMap((i): (Shown & { id: string })[] => (i.kind === "character" ? [{ kind: i.kind, id: i.id, x: i.character }] : i.kind === "place" ? [{ kind: i.kind, id: i.id, x: i.place }] : []))}
+          onRemove={(id) => setCast((l) => l.filter((x) => x.id !== id))}
+          onAdd={(items) => setCast((l) => [...l, ...items.filter((i) => !l.some((x) => x.id === i.id))])}
+        />
+        <div className="mt-2 flex flex-wrap justify-end gap-2">
           <Button className="rounded-full" disabled={!hydrated} onClick={() => start(text, "motion")}>
             <PersonSimpleRun weight="fill" className="text-[#ff7a59]" /> {text.trim() ? "Animate it as one moment" : "Start on an empty stage"}
           </Button>
@@ -134,6 +148,22 @@ export function StudioHome() {
         </div>
       )}
       {me && !me.features.ai ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">No OpenAI key is set, so the app splits your own words into scenes and beats and understands plain actions only. Add <code>OPENAI_API_KEY</code> for scripts from an idea and acting drawn for your scene.</p> : null}
+
+      <h2 className="mb-3 mt-9 text-sm font-bold">Your library</h2>
+      <Link href="/studio/library" className="flex items-center gap-3 rounded-[22px] bg-white p-3 shadow-sm">
+        {saved.length ? (
+          <span className="flex shrink-0 -space-x-3">
+            {saved.slice(0, 4).map((i) => <SavedPicture key={i.id} item={i} className="size-12 rounded-full ring-[3px] ring-white" />)}
+          </span>
+        ) : (
+          <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-800"><Books weight="fill" className="size-6" /></span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-bold">Characters, places and scenes</span>
+          <span className="block text-xs text-muted-foreground">{saved.length ? `${saved.length} saved, ready for any film` : "Keep them here and use them in any film"}</span>
+        </span>
+        <CaretRight weight="bold" className="size-4 text-muted-foreground" />
+      </Link>
 
       {!hydrated || list.some((p) => !isSample(p.id)) ? (
         <>

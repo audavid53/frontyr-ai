@@ -2,8 +2,8 @@
 // One film from idea to export: five steps, each a round coloured icon, and the scenes of the film beside them. One scene
 // is open at a time, so a film can be as long as it likes.
 import Link from "next/link";
-import { useEffect } from "react";
-import { ArrowLeft, ArrowRight, Copy, DotsThree, Plus, Trash, ArrowUp, ArrowDown } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, Books, Copy, DotsThree, Plus, Trash, ArrowUp, ArrowDown } from "@phosphor-icons/react";
 import { Popover } from "@/components/beats/fields";
 import { usePlayer, useView } from "@/components/beats/state";
 import { HistoryControls } from "@/components/studio/history-controls";
@@ -15,6 +15,10 @@ import type { Project } from "@/lib/types";
 import { cn, formatTime, uid } from "@/lib/utils";
 import { ScenePicture } from "./pictures";
 import { Round, STEP_LOOK, wash } from "./look";
+import { SavedPicker } from "@/components/saved/picker";
+import { addScene } from "@/lib/saved/items";
+import { saveCard } from "@/lib/saved/store";
+import { useLibrarySync } from "@/lib/saved/sync";
 import { ScriptPage } from "./script-page";
 import { WorldPage } from "./world-page";
 import { ModelSettings } from "./models";
@@ -33,6 +37,7 @@ export const openScene = (id: string) => {
 
 export function FilmStudio({ project }: { project: Project }) {
   const update = useProjects((s) => s.update);
+  useLibrarySync();
   const open = useView((s) => s.scene);
   const film: Film = project.film ?? emptyFilm();
   const scene = film.scenes.find((s) => s.id === open) ?? film.scenes[0];
@@ -100,6 +105,11 @@ function Steps({ step, onGo }: { step: Step; onGo: (s: Step) => void }) {
 /** The scenes of the film: a column on a wide screen, a row on a phone. */
 function Scenes({ project, film, open }: { project: Project; film: Film; open: FilmScene }) {
   const change = (fn: (f: Film) => void) => useProjects.getState().update(project.id, (p) => void (p.film && fn(p.film)));
+  const [picking, setPicking] = useState(false);
+  const keep = (s: FilmScene) => {
+    const r = saveCard(project.id, "scene", s.id);
+    if (r) toast(r.fresh ? `${s.name} is in your library, with everybody in it.` : `${s.name} is up to date in your library.`, "success");
+  };
   const add = () => {
     const s = newScene({ name: `Scene ${film.scenes.length + 1}`, place: open.place });
     const place = project.environments.find((e) => e.id === open.place);
@@ -145,10 +155,10 @@ function Scenes({ project, film, open }: { project: Project; film: Film; open: F
               </button>
               <span className="absolute left-3 top-3 max-lg:hidden">{isLaid(s) ? isBehind(s) ? <Tag color="#ff9f1c">Script changed</Tag> : null : <Tag color="#64748b">{s.beats.length ? "Not laid out" : "Empty"}</Tag>}</span>
               <span className="absolute right-2.5 top-2.5 max-lg:hidden">
-                <Popover fixed label={`Change ${s.name}`} button={<DotsThree weight="bold" className="size-4" />} className="w-44">
+                <Popover fixed label={`Change ${s.name}`} button={<DotsThree weight="bold" className="size-4" />} className="w-48">
                   {(close) => (
                     <>
-                      {([["Duplicate", Copy, () => copy(s)], ["Move up", ArrowUp, () => move(s, -1)], ["Move down", ArrowDown, () => move(s, 1)], ["Delete", Trash, () => void remove(s)]] as const).map(([label, I, run]) => (
+                      {([["Duplicate", Copy, () => copy(s)], [s.savedAs ? "Update in library" : "Save to library", Books, () => keep(s)], ["Move up", ArrowUp, () => move(s, -1)], ["Move down", ArrowDown, () => move(s, 1)], ["Delete", Trash, () => void remove(s)]] as const).map(([label, I, run]) => (
                         <button key={label} onClick={() => (close(), run())} className={cn("flex h-9 w-full items-center gap-2 rounded-xl px-2 text-[13px] font-bold hover:bg-black/5", label === "Delete" && "text-red-600")}>
                           <I weight="bold" className="size-4" /> {label}
                         </button>
@@ -165,7 +175,25 @@ function Scenes({ project, film, open }: { project: Project; film: Film; open: F
             <Plus weight="bold" className="size-4" /> Add scene
           </button>
         </li>
+        <li className="shrink-0">
+          <button onClick={() => setPicking(true)} className="flex h-10 w-full items-center justify-center gap-1.5 rounded-[20px] px-4 text-[13px] font-extrabold text-foreground/75 hover:bg-black/5 max-lg:rounded-full max-lg:bg-white">
+            <Books weight="fill" className="size-4" /> From library
+          </button>
+        </li>
       </ol>
+      <SavedPicker
+        open={picking}
+        kinds={["scene"]}
+        action="Add to the film"
+        onClose={() => setPicking(false)}
+        onDone={(items) => {
+          let last: string | null = null;
+          useProjects.getState().update(project.id, (p) => {
+            for (const i of items) if (i.kind === "scene") last = addScene(p, i, last ?? open.id) ?? last;
+          });
+          if (last) openScene(last);
+        }}
+      />
     </aside>
   );
 }
